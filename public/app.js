@@ -1,4 +1,4 @@
-// 業務管理 河村図書教材社  v2.15.1  (2026-12-10)
+// 業務管理 河村図書教材社  v2.15.2  (2026-12-10)
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const yen = n => Number(n || 0).toLocaleString('ja-JP');
@@ -73,6 +73,7 @@ const V = {};
 // ----- 改正点のお知らせ(新しい版になって最初に開いたとき、ポップアップで表示) -----
 // 版を上げるたびに、いちばん上に1件足す(v: 版、d: 日付、t: 見出し、i: 変更点)
 const NEWS = [
+  {v: '2.15.2', d: '2026/12/10', t: '売上データ検索「すべて」の修正', i: ['「すべて（月をまたいで検索）」で、最新の月しか出ないことがありました。月によって列の順番や数が違っても、列の名前で突き合わせて、すべての月を検索できるようにしました', '税率別の売上高も、同じく全部の月が対象になります']},
   {v: '2.15.1', d: '2026/12/10', t: '改正点のお知らせ', i: ['新しい版になって最初に開いたときに、この画面で変更点をお知らせします。画面上部の「v2.x.x」を押すと、いつでも見られます']},
   {v: '2.15.0', d: '2026/12/10', t: 'ノートを撮って登録／メモ一覧の印刷', i: ['📷「ノートを撮って登録」を追加（メニューの一番上と、メモ帳の画面）。ノートのページを撮影するだけで、写真つきのメモが登録されます。文字入力は要りません', '🖨 メモ帳の「一覧を印刷（A4）」を追加。未完了のメモを、大きな文字で古い順に印刷します（各メモの横に、手書きで済を付ける欄つき）']},
   {v: '2.14.4', d: '2026/10/26', t: '古い画面のまま残る問題の対策', i: ['iPadなどで、古い版の画面が残ることがありました。開き直したときや「更新」を押したときに、新しい版へ自動で切り替わります']},
@@ -102,7 +103,7 @@ function closeNews(){ try { localStorage.setItem('seenver', APPVER); } catch (e)
 // ----- 新しい版への自動切り替え -----
 // iPad・iPhoneのホーム画面から開いたアプリは、閉じずに置いておくと、古い画面のまま残る。
 // 開き直したとき・「更新」を押したときに、サーバーの版と比べて、違えば新しい画面を読み込み直す
-const APPVER = '2.15.1';
+const APPVER = '2.15.2';
 async function checkVer(){
   try {
     const r = await fetch('/version.json?t=' + Date.now(), {cache: 'no-store'}); const j = await r.json();
@@ -481,7 +482,7 @@ function salesResHtml(){
   return `<div class="mute" style="margin:6px 0">${r.total}件中 ${from}〜${to}件を表示${sumTxt}</div>
   <div style="overflow:auto;background:#fff;border-radius:8px;max-height:70vh"><table style="border-collapse:collapse;font-size:13px;white-space:nowrap"><thead><tr>${all ? '<th style="background:var(--cl);text-align:left;position:sticky;top:0">データ名</th>' : ''}${cols.map(i => `<th style="background:var(--cl);text-align:left;position:sticky;top:0">${esc(H[i])}</th>`).join('')}</tr></thead><tbody>${
     r.rows.map((row, k) => '<tr>' + (all ? `<td>${esc((r.names || [])[k])}</td>` : '') + cols.map(i => cell(row, i)).join('') + '</tr>').join('') || `<tr><td colspan="${cols.length + 1}" class="mute">該当するデータがありません</td></tr>`}</tbody></table></div>
-  ${all && r.skipped ? `<div class="mute">※見出しの形式が違う ${r.skipped}件のデータは、この検索に含まれません。個別に選んで検索してください。</div>` : ''}
+  ${all && r.skipped ? `<div class="mute">※見出しの形式が大きく違う ${r.skipped}件のデータ（売上データ以外など）は、この検索に含まれません。個別に選んで検索してください。</div>` : ''}
   ${all ? '<div class="mute">※同じ期間のデータを重ねて取り込んでいると、二重に数えられます。</div>' : ''}
   <div class="row" style="margin:10px 0"><button ${r.offset <= 0 ? 'disabled' : ''} onclick="salesPage(-${r.limit})">← 前の${r.limit}件</button><button ${to >= r.total ? 'disabled' : ''} onclick="salesPage(${r.limit})">次の${r.limit}件 →</button></div>`;
 }

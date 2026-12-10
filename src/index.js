@@ -1,4 +1,4 @@
-// 業務管理 河村図書教材社  v2.15.1  (2026-12-10)
+// 業務管理 河村図書教材社  v2.15.2  (2026-12-10)
 import { CONFIG, TABLES, NUMERIC } from './config.js';
 import { verifyAccess, login, getSecurity, checkAdmin, checkCommon, hashPw, ADMIN_NAME } from './auth.js';
 import { quoteHtml, requestHtml } from './pdf.js';
@@ -19,6 +19,33 @@ function salesMeta(raw) {
   let m; try { m = JSON.parse(raw || '[]'); } catch (e) { m = []; }
   if (Array.isArray(m)) return { h: m, show: [], scols: [], dcol: -1, scol: -1 };
   return { h: m.h || [], show: m.show || [], scols: m.scols || [], dcol: Number.isInteger(m.dcol) ? m.dcol : -1, scol: Number.isInteger(m.scol) ? m.scol : -1 };
+}
+
+// 見出しの名前を比べるための整え方(文字コードの印・全角半角・空白の違いを無視する)
+const normH = x => String(x == null ? '' : x).replace(/^\uFEFF/, '').normalize('NFKC').replace(/\s+/g, '');
+// 「すべて」の検索用。いちばん新しいデータの見出しを基準にして、ほかのデータは見出しの「名前」で列を対応づける
+// (列の順番や、列の増減があっても検索できる)。基準の見出しの6割以上が見つからないデータだけ、形式が違うとして外す
+function salesLayout(all) {
+  const ref = salesMeta(all[0].headers).h, refN = ref.map(normH);
+  const maps = {}, ids = [];
+  for (const b of all) {
+    const h = salesMeta(b.headers).h, pos = {};
+    h.forEach((x, i) => { (pos[normH(x)] = pos[normH(x)] || []).push(i); });
+    const used = {};
+    const map = refN.map(nm => { const k = used[nm] || 0; used[nm] = k + 1; const a = pos[nm]; return a && a[k] != null ? a[k] : -1; });
+    const hit = map.filter(i => i >= 0).length;
+    if (b === all[0] || hit >= Math.ceil(ref.length * 0.6)) { maps[b.id] = map; ids.push(b.id); }
+  }
+  const groups = {};
+  ids.forEach(id => { const k = maps[id].join(','); (groups[k] = groups[k] || []).push(id); });
+  return { ref: ref, ids: ids, maps: maps, groups: Object.values(groups), skipped: all.length - ids.length };
+}
+// 基準の見出しの i 番目の列を取り出すSQL。データによって列の位置が違うときは、データごとに位置を切り替える
+function salesColSql(L, i, pre) {
+  const ex = idx => idx >= 0 ? `json_extract(${pre}data,'$[${Number(idx)}]')` : 'NULL';
+  if (!L || L.groups.length <= 1) return ex(L && L.groups.length ? L.maps[L.groups[0][0]][i] : i);
+  const parts = L.groups.map(g => `WHEN ${pre}batch IN (${g.map(id => "'" + String(id).replace(/'/g, "''") + "'").join(',')}) THEN ${ex(L.maps[g[0]][i])}`);
+  return `CASE ${parts.join(' ')} END`;
 }
 
 // 会社情報: 画面で保存した内容を優先し、なければ config.js の初期値を使う
@@ -548,13 +575,11 @@ const API = {
   async salesSearch(env, ctx, batchId, q, offset, opt) {
     await guardHeavy(env, '売上データの検索');
     opt = opt || {};
-    let ids = [String(batchId)], skipped = 0;
+    let ids = [String(batchId)], skipped = 0, L = null;
     if (batchId === '*') {
       const all = (await env.DB.prepare('SELECT id,headers FROM sales_batches ORDER BY created DESC, id DESC').all()).results || [];
       if (!all.length) return { total: 0, sum: null, offset: 0, limit: 100, rows: [], names: [], skipped: 0 };
-      const key = salesMeta(all[0].headers).h.join('\u0001');
-      ids = all.filter(x => salesMeta(x.headers).h.join('\u0001') === key).map(x => x.id);
-      skipped = all.length - ids.length;
+      L = salesLayout(all); ids = L.ids; skipped = L.skipped;
     }
     const terms = normSearch(q).split(/\s+/).filter(Boolean).slice(0, 8);
     let where = 'r.batch IN (' + ids.map(() => '?').join(',') + ')'; const binds = ids.slice();
@@ -564,18 +589,18 @@ const API = {
     let ranged = false;
     if (Number.isInteger(dcol) && dcol >= 0 && dcol < 300) {
       const f = ymd(opt.from), t = ymd(opt.to);
-      if (f) { where += ` AND json_extract(r.data,'$[${dcol}]') >= ?`; binds.push(f); ranged = true; }
-      if (t) { where += ` AND json_extract(r.data,'$[${dcol}]') <= ?`; binds.push(t); ranged = true; }
+      if (f) { where += ` AND ${salesColSql(L, dcol, 'r.')} >= ?`; binds.push(f); ranged = true; }
+      if (t) { where += ` AND ${salesColSql(L, dcol, 'r.')} <= ?`; binds.push(t); ranged = true; }
     }
     const off = Math.max(0, Number(offset) || 0), LIM = 100;
-    const sumExpr = Number.isInteger(scol) && scol >= 0 && scol < 300 ? `, SUM(CAST(REPLACE(json_extract(r.data,'$[${scol}]'),',','') AS REAL)) AS s` : '';
+    const sumExpr = Number.isInteger(scol) && scol >= 0 && scol < 300 ? `, SUM(CAST(REPLACE(${salesColSql(L, scol, 'r.')},',','') AS REAL)) AS s` : '';
     // 件数と合計は、表の全部を読まないと分からない(D1の読み取り行数を大きく使う)。そのため、
     //  ・2ページ目以降は数え直さない(画面が1ページ目の件数をそのまま使う)
     //  ・絞り込みが無く、合計も要らないときは、取り込み時に数えた件数を使う
     //  ・同じ条件の検索は、しばらくの間は覚えておいて使い回す
     let total = null, sum = null, cached = false;
     const plain = !terms.length && !ranged && !sumExpr;
-    const ckey = JSON.stringify([ids, terms, dcol, opt.from || '', opt.to || '', scol]);
+    const ckey = JSON.stringify([ids, terms, dcol, opt.from || '', opt.to || '', scol, L && L.groups.length > 1 ? 'm' : '']);
     if (off === 0) {
       if (plain) {
         const bs = await env.DB.prepare('SELECT COALESCE(SUM(CAST("count" AS INTEGER)),0) AS n FROM sales_batches WHERE id IN (' + ids.map(() => '?').join(',') + ')').bind(...ids).first();
@@ -604,8 +629,8 @@ const API = {
     const pkey = ckey + '|' + off;
     const ph = PCACHE.get(pkey);
     if (ph && Date.now() - ph.at < 600000) return { total: total == null ? ph.total : total, sum: sum == null ? ph.sum : sum, cached: true, offset: off, limit: LIM, rows: ph.rows, names: ph.names, skipped: skipped };
-    const r = await env.DB.prepare('SELECT r.data AS data, b.name AS name FROM sales_rows r JOIN sales_batches b ON b.id = r.batch WHERE ' + where + ' ORDER BY b.created, r.batch, r.seq LIMIT ' + LIM + ' OFFSET ' + off).bind(...binds).all();
-    const rows = (r.results || []).map(x => JSON.parse(x.data)), names = (r.results || []).map(x => x.name);
+    const r = await env.DB.prepare('SELECT r.data AS data, r.batch AS bid, b.name AS name FROM sales_rows r JOIN sales_batches b ON b.id = r.batch WHERE ' + where + ' ORDER BY b.created, r.batch, r.seq LIMIT ' + LIM + ' OFFSET ' + off).bind(...binds).all();
+    const rows = (r.results || []).map(x => { const c = JSON.parse(x.data), mp = L && L.maps[x.bid]; return mp && mp.some((v, k) => v !== k) ? mp.map(v => v >= 0 && c[v] != null ? c[v] : '') : c; }), names = (r.results || []).map(x => x.name);
     if (PCACHE.size > 12) PCACHE.clear();
     PCACHE.set(pkey, { rows: rows, names: names, total: total, sum: sum, at: Date.now() });
     return { total: total, sum: sum, cached: cached, offset: off, limit: LIM, rows: rows, names: names, skipped: skipped };
@@ -614,14 +639,11 @@ const API = {
   // 税率別の売上高(月ごと)。スマイルワークスの売上CSVにある「伝票ごとの税率別合計」の列を、伝票番号で重複を除いて合計する
   async salesTax(env, ctx, batchId) {
     await guardHeavy(env, '税率別の売上高の集計');
-    let ids = [String(batchId)], skipped = 0, head;
+    let ids = [String(batchId)], skipped = 0, head, L = null;
     if (batchId === '*') {
       const all = (await env.DB.prepare('SELECT id,name,headers FROM sales_batches ORDER BY created DESC, id DESC').all()).results || [];
       if (!all.length) return { months: [], need: [] };
-      head = salesMeta(all[0].headers).h;
-      const key = head.join('\u0001');
-      ids = all.filter(x => salesMeta(x.headers).h.join('\u0001') === key).map(x => x.id);
-      skipped = all.length - ids.length;
+      L = salesLayout(all); head = L.ref; ids = L.ids; skipped = L.skipped;
     } else {
       const b = await env.DB.prepare('SELECT headers FROM sales_batches WHERE id = ?').bind(String(batchId)).first();
       if (!b) throw fail('データが見つかりません');
@@ -640,7 +662,7 @@ const API = {
     });
     if (!cats.length) need.push('○○対象：本体価格合計（税率ごとの列）');
     if (need.length) return { months: [], need: need, skipped: skipped };
-    const J = i => `json_extract(data,'$[${Number(i)}]')`;
+    const J = i => salesColSql(L, i, '');
     const N = i => `SUM(CAST(REPLACE(${J(i)},',','') AS REAL))`;
     const inList = ids.map(() => '?').join(',');
     const cols = [];
