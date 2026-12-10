@@ -1,4 +1,4 @@
-// 業務管理 河村図書教材社  v2.14.4  (2026-10-26)
+// 業務管理 河村図書教材社  v2.15.1  (2026-12-10)
 import { CONFIG, TABLES, NUMERIC } from './config.js';
 import { verifyAccess, login, getSecurity, checkAdmin, checkCommon, hashPw, ADMIN_NAME } from './auth.js';
 import { quoteHtml, requestHtml } from './pdf.js';

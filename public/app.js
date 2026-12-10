@@ -1,4 +1,4 @@
-// 業務管理 河村図書教材社  v2.14.4  (2026-10-26)
+// 業務管理 河村図書教材社  v2.15.1  (2026-12-10)
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const yen = n => Number(n || 0).toLocaleString('ja-JP');
@@ -55,7 +55,7 @@ const HASHV = {menu: 1, memos: 1, home: 1, sales: 1, report: 1, customers: 1, ve
 let view = {n: HASHV[location.hash.slice(1)] ? location.hash.slice(1) : 'menu'};
 const TABS = [['menu', '🏠 メニュー'], ['memos', '📝 メモ帳'], ['home', '📄 見積管理'], ['sales', '💴 売上データ検索'], ['deposit', '💳 入金照合']];
 let backView = null;
-function tabOf(n){ if (n === 'form' && backView && backView.n && backView.n !== 'form') n = backView.n; return n === 'memos' ? 'memos' : n === 'deposit' ? 'deposit' : (n === 'sales' || n === 'salestax') ? 'sales' : (n === 'menu' || n === 'customers' || n === 'vendors' || n === 'salesimport' || n === 'company' || n === 'logs' || n === 'storage' || n === 'backup') ? '' : 'home'; }
+function tabOf(n){ if (n === 'form' && backView && backView.n && backView.n !== 'form') n = backView.n; return (n === 'memos' || n === 'quick') ? 'memos' : n === 'deposit' ? 'deposit' : (n === 'sales' || n === 'salestax') ? 'sales' : (n === 'menu' || n === 'customers' || n === 'vendors' || n === 'salesimport' || n === 'company' || n === 'logs' || n === 'storage' || n === 'backup') ? '' : 'home'; }
 function tbHtml(){
   const cur = view.n === 'menu' ? 'menu' : tabOf(view.n);
   const me = DB && DB.me ? DB.me : null;
@@ -70,10 +70,39 @@ async function doLogout(){
 // 通常のクリックはアプリ内で切り替え、Ctrl/⌘/Shift+クリックや中クリックはブラウザの新しいタブで開く
 function tbGo(e, n){ if (e.ctrlKey || e.metaKey || e.shiftKey || e.button === 1) return true; go(n); return false; }
 const V = {};
+// ----- 改正点のお知らせ(新しい版になって最初に開いたとき、ポップアップで表示) -----
+// 版を上げるたびに、いちばん上に1件足す(v: 版、d: 日付、t: 見出し、i: 変更点)
+const NEWS = [
+  {v: '2.15.1', d: '2026/12/10', t: '改正点のお知らせ', i: ['新しい版になって最初に開いたときに、この画面で変更点をお知らせします。画面上部の「v2.x.x」を押すと、いつでも見られます']},
+  {v: '2.15.0', d: '2026/12/10', t: 'ノートを撮って登録／メモ一覧の印刷', i: ['📷「ノートを撮って登録」を追加（メニューの一番上と、メモ帳の画面）。ノートのページを撮影するだけで、写真つきのメモが登録されます。文字入力は要りません', '🖨 メモ帳の「一覧を印刷（A4）」を追加。未完了のメモを、大きな文字で古い順に印刷します（各メモの横に、手書きで済を付ける欄つき）']},
+  {v: '2.14.4', d: '2026/10/26', t: '古い画面のまま残る問題の対策', i: ['iPadなどで、古い版の画面が残ることがありました。開き直したときや「更新」を押したときに、新しい版へ自動で切り替わります']},
+  {v: '2.14.3', d: '2026/10/16', t: 'メモ一覧', i: ['「未完了のみ」ボタンを追加。1回押すと未完了だけ、もう1回で全件に戻ります']},
+  {v: '2.14.0', d: '2026/10/16', t: 'メモ一覧の絞り込みと並べ替え', i: ['「🔍 絞り込み」で、状態・種別・背景色・伝票入力・メーカー注文を選べます', '並べ方に「種別順」「背景色順」「伝票入力が未を先に」「メーカー注文が未を先に」を追加', '豊川市・新城市の顧客のメモは黄色、豊橋市・田原市は水色の背景になります']},
+  {v: '2.13.0', d: '2026/10/16', t: 'メモの写真添付など', i: ['メモに写真・PDFを添付できます（Googleドライブに保存）。一覧の写真を押すと拡大できます。手書きの文字起こしは廃止しました', 'メモ一覧の1行目を、顧客名（太字）にしました', '種別が「集金」のメモは、伝票入力・メーカー注文を入力しません']},
+  {v: '2.12.0', d: '2026/10/16', t: 'メモの項目を追加', i: ['メモに「日付」（過去の日付もOK）、「伝票入力」「メーカーへの注文」（済／未）を追加。一覧のボタンからも切り替えられます', '種別に「見積」「集金」を追加。種別は「会社情報」の画面で追加・変更できます']},
+  {v: '2.11.0', d: '2026/10/15', t: '見積書に送料', i: ['見積書に「送料（税抜）」の欄を追加。小計の下に表示され、消費税は（小計＋送料）にかかります']},
+  {v: '2.10.0', d: '2026/10', t: '使いやすさの改善', i: ['入金照合の表を、A4で印刷できます', 'メモを1件ずつ印刷できます', '見積管理の案件一覧を、状態別に並べ替えられます', '画面の読み込みを軽くし、データの読み取り上限で止まりにくくしました']}
+];
+const vkey = v => String(v).split('.').map(x => ('0000' + x).slice(-4)).join('');
+function showNews(auto){
+  let seen = ''; try { seen = localStorage.getItem('seenver') || ''; } catch (e) {}
+  let list;
+  if (auto) { if (seen === APPVER) return; list = seen ? NEWS.filter(n => vkey(n.v) > vkey(seen)) : NEWS.slice(0, 2); if (!list.length) { try { localStorage.setItem('seenver', APPVER); } catch (e) {} return; } }
+  else list = NEWS.slice(0, 5);
+  const old = $('#news'); if (old) old.remove();
+  const d = document.createElement('div'); d.id = 'news';
+  d.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:40;display:flex;align-items:center;justify-content:center;padding:16px';
+  d.innerHTML = '<div style="background:#fff;border-radius:12px;max-width:520px;width:100%;max-height:85vh;display:flex;flex-direction:column;box-shadow:0 8px 30px rgba(0,0,0,.35)">'
+    + '<div style="padding:14px 16px;border-bottom:1px solid #ddd"><b style="font-size:18px">🆕 ' + (auto ? '新しくなりました（v' + APPVER + '）' : '改正点（新しい順）') + '</b></div>'
+    + '<div style="padding:12px 16px;overflow:auto;font-size:15px;line-height:1.6">' + list.map(n => '<div style="margin-bottom:12px"><b>v' + esc(n.v) + '　' + esc(n.t) + '</b> <span class="mute">' + esc(n.d) + '</span><ul style="margin:4px 0 0 18px;padding:0">' + n.i.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul></div>').join('') + '</div>'
+    + '<div style="padding:12px 16px;border-top:1px solid #ddd"><button class="pri" style="width:100%;font-size:18px;padding:12px" onclick="closeNews()">閉じる</button></div></div>';
+  document.body.appendChild(d);
+}
+function closeNews(){ try { localStorage.setItem('seenver', APPVER); } catch (e) {} const d = $('#news'); if (d) d.remove(); }
 // ----- 新しい版への自動切り替え -----
 // iPad・iPhoneのホーム画面から開いたアプリは、閉じずに置いておくと、古い画面のまま残る。
 // 開き直したとき・「更新」を押したときに、サーバーの版と比べて、違えば新しい画面を読み込み直す
-const APPVER = '2.14.4';
+const APPVER = '2.15.1';
 async function checkVer(){
   try {
     const r = await fetch('/version.json?t=' + Date.now(), {cache: 'no-store'}); const j = await r.json();
@@ -92,7 +121,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 window.addEventListener('pageshow', e => { if (e.persisted) checkVer(); });
 setTimeout(checkVer, 1500);
 async function reload(){
-  try { DB = await run('getAll'); AUTH = true; render(); }
+  try { DB = await run('getAll'); AUTH = true; render(); showNews(true); }
   catch (e) { if (e && e.silent) return; $('#app').innerHTML = '<div class="card"><b>データの読み込みに失敗しました</b><div class="mute" style="margin:8px 0;white-space:pre-wrap">' + esc((e && e.message) || e) + '</div><button onclick="reload()">再読み込み</button></div>'; }
 }
 setTimeout(() => { if ($('#app').textContent.indexOf('読み込み中') === 0) $('#app').innerHTML += '<p class="mute">読み込みに時間がかかっています。通信状況を確認して、しばらくお待ちください。</p>'; }, 15000);
@@ -135,7 +164,7 @@ function listHtml(){
 function search(v){ view.q = v; $('#list').innerHTML = listHtml(); }
 V.menu = () => {
   const open = DB.memos.filter(m => m.status !== '完了').length;
-  return `<div class="tiles">
+  return `<button class="pri" style="width:100%;font-size:18px;padding:14px;margin-bottom:10px" onclick="go('quick')">📷 ノートを撮って登録</button><div class="tiles">
   <div class="card click tile" data-sec="memos" onclick="go('memos')"><span class="ic">📝</span><b>メモ帳</b><div class="mute">問い合わせ・注文・連絡事項</div>${open ? `<div><span class="badge" style="background:#fde8e8;color:#b42318">未完了 ${open}件</span></div>` : ''}</div>
   <div class="card click tile" data-sec="home" onclick="go('home')"><span class="ic">📄</span><b>見積管理</b><div class="mute">見積・案件・仕入先・集計</div><div class="mute">案件 ${DB.projects.length}件</div></div>
   <div class="card click tile" data-sec="sales" onclick="go('sales')"><span class="ic">💴</span><b>売上データ検索</b><div class="mute">売上CSVを取り込んで検索</div></div>
@@ -1061,6 +1090,7 @@ V.memos = () => {
   <div class="bar"><button id="mopen" class="${MOPT.ms === 'open' ? 'pri' : ''}" onclick="memoOpenOnly()" style="flex:1;white-space:nowrap">未完了のみ</button><button id="mfb" onclick="memoFilterToggle()" style="flex:1;white-space:nowrap">${memoFilterLabel()}</button></div>
   <div class="bar"><select style="width:100%" onchange="memoOpt('so',this.value)">${so.map(o => `<option value="${o[0]}" ${MOPT.so === o[0] ? 'selected' : ''}>並べ方: ${o[1]}</option>`).join('')}</select></div>
   ${panel}
+  <div class="bar"><button style="flex:1" onclick="go('quick')">📷 ノートを撮って登録</button><button style="flex:1" onclick="memoListPrint()">🖨 一覧を印刷（A4）</button></div>
   <div id="mlist">${memoListHtml()}</div>`;
 };
 const MFKEYS = ['ms', 'kd', 'ar', 'sl', 'od'];
@@ -1083,15 +1113,71 @@ function memoKindsAll(){
   DB.memos.forEach(m => { if (m.kind && !k.includes(m.kind)) k.push(m.kind); });
   return k;
 }
-function memoListHtml(){
+// ---------- かんたん撮影(ノートの写真だけでメモを登録) ----------
+const QK = {files: [], who: '', busy: false};
+V.quick = () => {
+  if (!QK.who) { try { QK.who = localStorage.getItem('quickwho') || ''; } catch (e) {} if (!QK.who) QK.who = (DB.me && (DB.me.name || DB.me.email)) || ''; }
+  const th = QK.files.map((f, i) => `<div style="position:relative;display:inline-block;margin:4px"><img src="${f.url}" style="height:110px;border-radius:6px;border:1px solid #ccc"><button onclick="quickDel(${i})" style="position:absolute;top:-6px;right:-6px;border-radius:50%;width:30px;height:30px;padding:0">✕</button></div>`).join('');
+  const bigbtn = 'display:block;width:100%;text-align:center;font-size:20px;padding:18px;border-radius:12px;margin-top:12px;cursor:pointer;box-sizing:border-box';
+  return `<div class="bar"><button onclick="go('memos')">← メモ帳へ</button></div>
+  <div class="card"><b style="font-size:18px">📷 ノートを撮って登録</b>
+  <div class="mute" style="font-size:14px;margin-top:6px">ノートに書いたページを撮影してください。文字を入力する必要はありません。顧客名などは、あとで事務の人が書き足します。</div>
+  <label style="margin-top:12px">書いた人</label><input id="qk_who" value="${esc(QK.who)}" placeholder="お名前" style="font-size:18px" oninput="QK.who=this.value">
+  <label class="fb" style="${bigbtn};background:#2563eb;color:#fff">📷 ノートを撮影する<input type="file" accept="image/*" capture="environment" style="display:none" onchange="quickAdd(this)"></label>
+  <label class="fb" style="${bigbtn};font-size:15px;padding:10px;background:#fff;border:1px solid #888">🖼 写真を選ぶ（複数OK）<input type="file" accept="image/*" multiple style="display:none" onchange="quickAdd(this)"></label>
+  <div style="margin-top:10px">${th || '<span class="mute">まだ写真がありません</span>'}</div>
+  <button class="pri" style="${bigbtn};background:${QK.files.length ? '#16a34a' : '#9ca3af'};color:#fff;border:0" ${QK.files.length && !QK.busy ? '' : 'disabled'} onclick="quickSave()">${QK.busy ? '登録中…' : '✅ この写真で登録する（' + QK.files.length + '枚）'}</button>
+  </div>`;
+};
+function quickAdd(inp){ Array.from(inp.files).forEach(f => QK.files.push({f: f, url: URL.createObjectURL(f)})); inp.value = ''; render(); }
+function quickDel(i){ const x = QK.files.splice(i, 1)[0]; if (x) URL.revokeObjectURL(x.url); render(); }
+async function quickSave(){
+  if (QK.busy || !QK.files.length) return;
+  QK.who = ($('#qk_who') || {}).value || QK.who; try { localStorage.setItem('quickwho', QK.who); } catch (e) {}
+  QK.busy = true; render();
+  try {
+    const kinds = memoKinds(), kind = kinds.includes('その他') ? 'その他' : kinds[kinds.length - 1];
+    const saved = await run('save', 'memos', {body: '📷 ノートの写真（内容は写真を見てください）', kind: kind, status: '未対応', who: QK.who, memoDate: today()});
+    let ng = 0;
+    for (const x of QK.files) { try { await memoUpload(saved.id, x.f); } catch (e) { ng++; } }
+    QK.files.forEach(x => URL.revokeObjectURL(x.url)); QK.files = [];
+    await reload0();
+    alert(ng ? 'メモは登録しましたが、写真が' + ng + '枚保存できませんでした。メモ帳から開いて、もう一度写真を追加してください。' : '登録しました。ありがとうございました。');
+  } catch (e) { /* run()で通知済み */ }
+  QK.busy = false; render();
+}
+// ---------- 未完了メモ一覧の印刷(A4・大きな文字) ----------
+function memoListPrintHtml(){
+  const list = memoFiltered(true).slice().sort((a, b) => memoDay(a).localeCompare(memoDay(b)) || String(a.created).localeCompare(String(b.created)));   // 古いものから
+  const co = (DB.company && DB.company.name) || '', now = new Date();
+  const stamp = now.getFullYear() + '/' + (now.getMonth() + 1) + '/' + now.getDate();
+  const cond = [MOPT.ms === 'open' || !MOPT.ms ? '未完了' : MOPT.ms, MOPT.kd && ('種別: ' + MOPT.kd), MOPT.ar && ['黄', '水色', '白'][MOPT.ar] + 'の地域', MOPT.sl && '伝票入力: ' + (MOPT.sl === 'yes' ? '済' : '未'), MOPT.od && 'メーカー注文: ' + (MOPT.od === 'yes' ? '済' : '未'), view.mq && '検索: ' + view.mq].filter(Boolean).join(' / ');
+  const css = `@page{size:A4 portrait;margin:12mm}*{box-sizing:border-box}body{font-family:"Hiragino Sans","Yu Gothic","Meiryo",sans-serif;color:#111;margin:0;font-size:13pt;line-height:1.55}
+    .hd{display:flex;justify-content:space-between;align-items:baseline;border-bottom:2px solid #333;padding-bottom:4px;margin-bottom:8px}.hd h1{font-size:18pt;margin:0}.hd span{font-size:10pt;color:#444}
+    .memo{border:1pt solid #444;border-radius:4px;padding:6px 10px;margin-bottom:8px;break-inside:avoid;display:flex;gap:10px}.memo .main{flex:1}
+    .nm{font-size:16pt;font-weight:700}.meta{font-size:10.5pt;color:#333}.bd{white-space:pre-wrap;word-break:break-word;margin-top:2px}
+    .ck{width:16mm;text-align:center;font-size:9pt;color:#444}.ck i{display:block;width:10mm;height:10mm;border:1.5pt solid #333;margin:2mm auto 0}.empty{padding:20px;color:#666}`;
+  const items = list.map(m => {
+    const c = cust(m.customerId), n = String(m.photos || '').split(',').filter(Boolean).length;
+    return `<div class="memo"><div class="main"><div class="nm">${esc(c.name || m.who || '（顧客なし）')}</div>
+      <div class="meta">${esc(memoDay(m))}　${esc(m.kind || '')}　［${esc(m.status || '')}］${c.name && m.who ? '　' + esc(m.who) : ''}${NOSLIP(m.kind) ? '' : '　伝票入力:' + (m.slipDone === '済' ? '済' : '未') + '　メーカー注文:' + (m.ordered === '済' ? '済' : '未')}${n ? '　📷写真あり' + n + '枚' : ''}</div>
+      <div class="bd">${esc(m.body || '')}</div></div><div class="ck">済<i></i></div></div>`;
+  }).join('') || '<div class="empty">該当するメモはありません</div>';
+  return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>メモ一覧 ${stamp}</title><style>${css}</style></head><body>
+    <div class="hd"><h1>メモ一覧（${list.length}件）</h1><span>${esc(co)}　出力日 ${stamp}</span></div><div class="meta" style="margin-bottom:6px">条件: ${esc(cond)}　※古いものから順に表示</div>${items}</body></html>`;
+}
+function memoListPrint(){ viewDoc({html: memoListPrintHtml()}); }
+// メモ一覧の絞り込み・並べ替えの結果。印刷のときは openDefault=true で、状態を選んでいなければ未完了だけにする
+function memoFiltered(openDefault){
   const words = (view.mq || '').toLowerCase().split(/\s+/).filter(Boolean);
   const stamp = m => memoDay(m) + ' ' + String(m.updated || m.created || '');
+  const ms = MOPT.ms || (openDefault ? 'open' : '');
   const list = DB.memos.filter(m => {
     if (MOPT.kd && m.kind !== MOPT.kd) return false;
     if (MOPT.ar && String(memoArea(m)) !== MOPT.ar) return false;
     if (MOPT.sl && (NOSLIP(m.kind) || (m.slipDone === '済') !== (MOPT.sl === 'yes'))) return false;   // 集金は対象外
     if (MOPT.od && (NOSLIP(m.kind) || (m.ordered === '済') !== (MOPT.od === 'yes'))) return false;
-    if (MOPT.ms === 'open' ? !memoOpen(m) : MOPT.ms && m.status !== MOPT.ms) return false;
+    if (ms === 'open' ? !memoOpen(m) : ms && m.status !== ms) return false;
     const c = cust(m.customerId);
     const t = [m.body, m.who, m.kind, c.name, c.code].join(' ').toLowerCase();
     return words.every(w => t.includes(w));
@@ -1104,6 +1190,10 @@ function memoListHtml(){
     const r = MOPT.so === 'open' ? rk(a) - rk(b) : MOPT.so === 'done' ? rk(b) - rk(a) : 0;
     return r || stamp(b).localeCompare(stamp(a));
   });
+  return list;
+}
+function memoListHtml(){
+  const list = memoFiltered(false);
   const col = {'未対応': '#fde8e8', '対応中': '#fff4e0', '完了': '#e6f4ea'};
   return list.slice(0, 200).map(m => {
     const c = cust(m.customerId), lines = String(m.body || '').split('\n');
