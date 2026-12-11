@@ -1,4 +1,4 @@
-// 業務管理 河村図書教材社  v3.0.5  (2026-12-11)
+// 業務管理 河村図書教材社  v3.0.6  (2026-12-11)
 import { CONFIG } from './config.js';
 
 export const esc = s => String(s === undefined || s === null ? '' : s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
