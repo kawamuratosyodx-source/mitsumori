@@ -1,4 +1,4 @@
-// 業務管理 河村図書教材社  v3.0.1  (2026-12-11)
+// 業務管理 河村図書教材社  v3.0.2  (2026-12-11)
 import { CONFIG, TABLES, NUMERIC } from './config.js';
 import { verifyAccess, login, getSecurity, checkAdmin, checkCommon, hashPw, ADMIN_NAME } from './auth.js';
 import { quoteHtml, requestHtml } from './pdf.js';
@@ -742,7 +742,8 @@ const API = {
     const nh = head.map(normH), idx = nm => nm ? nh.indexOf(normH(nm)) : -1;
     const find = (...res) => { for (const re of res) { const i = head.findIndex(h => re.test(h)); if (i >= 0) return i; } return -1; };
     const mode = ['staff', 'item', 'cust'].includes(opt.mode) ? opt.mode : 'staff';
-    const fStaff = () => find(/自社.*担当/, /^担当者名?$/, /^(?!.*(得意先|取引先|顧客|相手)).*担当/);
+    const NOCODE = '(?!.*(コード|ｺｰﾄﾞ|CD|ID|番号|ＩＤ))';
+    const fStaff = () => find(/自社.*担当者名/, /自社.*担当者?名/, /^担当者名$/, new RegExp('自社' + NOCODE + '.*担当'), new RegExp('^' + NOCODE + '(?!.*(得意先|取引先|顧客|相手)).*担当'));
     const fCust = () => find(/^(得意先名称?|取引先名称?|顧客名|請求先名称?)$/, /(得意先|取引先|顧客).*名/, /得意先|取引先|顧客/);
     const fItem = () => find(/^(商品名称?|品名|品目名?)$/, /商品.*名|品名|品目/, /商品/);
     let pI = idx(opt.p), cI = idx(opt.c);
