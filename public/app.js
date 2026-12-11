@@ -1,4 +1,4 @@
-// 業務管理 河村図書教材社  v3.0.2  (2026-12-11)
+// 業務管理 河村図書教材社  v3.0.4  (2026-12-11)
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const yen = n => Number(n || 0).toLocaleString('ja-JP');
@@ -73,6 +73,8 @@ const V = {};
 // ----- 改正点のお知らせ(新しい版になって最初に開いたとき、ポップアップで表示) -----
 // 版を上げるたびに、いちばん上に1件足す(v: 版、d: 日付、t: 見出し、i: 変更点)
 const NEWS = [
+  {v: '3.0.4', d: '2026/12/11', t: '担当者別の売上：月ごとの集計', i: ['事業年度の下に「9 10 11 12 1 …」の月のボタンを追加。押した月だけを集計できます（複数の月もOK。選んだ月は色が変わります。選ばないと1年分）', '「前期と比べる」は、選んだ月と、1年前の同じ月を比べます']},
+  {v: '3.0.3', d: '2026/12/11', t: '担当者別の売上：事業年度だけで選ぶ', i: ['事業年度の選択肢を、第62期（使い始めた期）からにしました。売上データを取り込んで新しい期になると、自動で選択肢が増えます', '集計に使う売上データは、常に取り込んだものすべてにしました（データの選択は無くしました）', '「期間を自分で指定する」は外し、事業年度だけで選ぶ形にしました']},
   {v: '3.0.2', d: '2026/12/11', t: '担当者が「コード」で出る不具合の修正', i: ['担当者別の売上で、担当者の列に「自社担当者コード」が選ばれ、名前でなくコードが出ることがありました。「自社担当者名」の列を優先して選ぶようにしました', 'うまく選ばれないときは、画面の「集計に使う列」から、担当者の名前が入っている列を選べます']},
   {v: '3.0.1', d: '2026/12/11', t: '担当者別の売上を「園ごとの担当者」で集計', i: ['集計の区切りを、事業年度（第○期：9月〜翌年8月）で選べるようにしました。「前期と比べる」で、1年前の同じ期間と比べられます', '担当者は、伝票ごとではなく園ごとに決めます。「担当を変更」で決めた担当者を優先し、決めていない園は、その園の伝票でいちばん多い自社担当者名を使います', '担当者の列は「自社担当者名」を自動で選びます。商品別・取引先別の集計は外しました', '「前年」の表示を「前期」にしました']},
   {v: '3.0.0', d: '2026/12/11', t: 'バージョン3.0.0：売上の集計と担当者メモ', i: ['売上データに「👤 担当者別・商品別の売上」を追加（担当者別・商品別・取引先別、期間の指定、選んだ分だけ表示、前年の同じ期間との比較）', '担当者が違っているときは、取引先ごと・担当者ごとにアプリ上で直せます（元のCSVは変わりません）', '「⏰ 入金が遅れていそうな取引先」を追加（売上データとスマイルの入金実績の突き合わせ）', 'メモに「担当者」を追加。メモ帳の「🔍 絞り込み」で担当者ごとに見られます（担当者の一覧は「会社情報」で登録）', '画面上部の版の表示が古いままになっていた不具合を直しました']},
@@ -107,7 +109,7 @@ function closeNews(){ try { localStorage.setItem('seenver', APPVER); } catch (e)
 // ----- 新しい版への自動切り替え -----
 // iPad・iPhoneのホーム画面から開いたアプリは、閉じずに置いておくと、古い画面のまま残る。
 // 開き直したとき・「更新」を押したときに、サーバーの版と比べて、違えば新しい画面を読み込み直す
-const APPVER = '3.0.2';
+const APPVER = '3.0.4';
 async function checkVer(){
   try {
     const r = await fetch('/version.json?t=' + Date.now(), {cache: 'no-store'}); const j = await r.json();
@@ -394,36 +396,48 @@ function fyRange(n){
   if (n === fyNow()) { const t = new Date(Date.now() + 9 * 3600e3), td = t.getUTCFullYear() + '/' + String(t.getUTCMonth() + 1).padStart(2, '0') + '/' + String(t.getUTCDate()).padStart(2, '0'); return {from: s, to: td < e ? td : e, end: e, cur: true}; }
   return {from: s, to: e, end: e, cur: false};
 }
+const FY_FIRST = 62;   // このシステムを使い始めた期（第62期＝2025年9月から）
+function fyOfDate(str){ const m = /^(\d{4})[-\/](\d{1,2})/.exec(String(str || '')); if (!m) return 0; return (Number(m[2]) >= 9 ? Number(m[1]) : Number(m[1]) - 1) - FY_BASE; }
+function fyList(){   // 第62期から、売上データを取り込んだ日の期まで（新しい期のデータを取り込むと、自動で増える）
+  let mx = FY_FIRST; ((SALES.batches) || []).forEach(b => { mx = Math.max(mx, fyOfDate(b.created)); });
+  const out = []; for (let n = mx; n >= FY_FIRST; n--) out.push(n); return out;
+}
 function byFyApply(){ if (view.bfy === 'custom') return; const r = fyRange(Number(view.bfy)); view.bfrom = r.from; view.bto = r.to; }
 V.salesby = () => {
   if (!SALES.batches) { loadSales3(); return '<div class="card">読み込み中...</div>'; }
   const bs = SALES.batches;
   if (view.b == null || (view.b !== '*' && !bs.find(b => b.id === view.b))) view.b = bs.length ? bs[0].id : '';
   if (!bs.length) return `<div class="bar"><button onclick="go('sales')">← 売上データ検索</button></div><div class="card"><p class="mute" style="margin:0">まだ売上データがありません。</p></div>`;
-  if (view.byFor !== view.b) { view.by = null; view.byFor = view.b; view.bp = view.bc = view.ba = ''; view.bmode = 'staff'; view.bsel = {}; view.bopen = {}; if (view.bfy == null) view.bfy = fyNow(); byFyApply(); loadBy(); }
-  const cur = fyNow(), fys = []; for (let n = cur; n >= cur - 6; n--) fys.push(n);
-  const rg = view.bfy === 'custom' ? null : fyRange(Number(view.bfy));
+  if (view.byFor !== view.b) { view.by = null; view.byFor = view.b; view.bp = view.bc = view.ba = ''; view.bmode = 'staff'; view.bsel = {}; view.bopen = {}; view.bm = view.bm || []; view.b = '*'; view.byFor = '*'; if (view.bfy == null || view.bfy === 'custom' || Number(view.bfy) < FY_FIRST) view.bfy = fyList()[0]; byFyApply(); loadBy(); }
+  const cur = fyNow(), fys = fyList();
+  const rg = fyRange(Number(view.bfy));
   return `<div class="bar"><button onclick="go('sales',{b:view.b})">← 売上データ検索</button></div>
   <h2><span>👤 担当者別の売上</span></h2>
   <div class="card"><label style="margin-top:0">事業年度（9月〜翌年8月）</label>
-    <select onchange="byPick('bfy',this.value)">${fys.map(n => `<option value="${n}"${String(view.bfy) === String(n) ? ' selected' : ''}>第${n}期（${n + FY_BASE}/09/01〜${n + FY_BASE + 1}/08/31）${n === cur ? ' 今の期' : ''}</option>`).join('')}<option value="custom"${view.bfy === 'custom' ? ' selected' : ''}>期間を自分で指定する</option></select>
-    ${rg ? `<div class="mute" style="margin-top:4px">集計する期間：${esc(rg.from)}〜${esc(rg.to)}${rg.cur ? '（今日まで）' : ''}</div>` : `<label>期間（日付を選んでください）</label><input type="date" id="byf" value="${esc((view.bfrom || '').replace(/\//g, '-'))}" style="width:100%"><div class="mute" style="text-align:center;margin:2px 0">〜</div><input type="date" id="byt" value="${esc((view.bto || '').replace(/\//g, '-'))}" style="width:100%"><div class="row" style="margin-top:8px"><button onclick="byGo()">集計する</button></div>`}
-    <label style="display:block;margin-top:10px"><input type="checkbox" style="width:auto;display:inline-block;margin:0 6px 0 0;vertical-align:middle"${view.byy ? ' checked' : ''} onchange="byYoy(this.checked)"> 前期（1年前の同じ期間）と比べる</label>
-    <label>集計するデータ</label>
-    <select onchange="go('salesby',{b:this.value})">${bs.length > 1 ? `<option value="*"${view.b === '*' ? ' selected' : ''}>★ すべて（月をまたいで集計）</option>` : ''}${bs.map(b => `<option value="${b.id}"${b.id === view.b ? ' selected' : ''}>${esc(b.name)}（${b.count}行）</option>`).join('')}</select></div>
+    <select onchange="byPick('bfy',this.value)">${fys.map(n => `<option value="${n}"${String(view.bfy) === String(n) ? ' selected' : ''}>第${n}期（${n + FY_BASE}/09/01〜${n + FY_BASE + 1}/08/31）${n === cur ? ' 今の期' : ''}</option>`).join('')}</select>
+    <div class="mute" style="margin-top:4px">集計する期間：${esc(rg.from)}〜${esc(rg.to)}${rg.cur ? '（今日まで）' : ''}。売上データは、取り込んだものすべてが対象です。</div>
+    <label>月で絞る（押した月だけ集計。複数も選べます。選ばないと1年分）</label>
+    <div style="display:grid;grid-template-columns:repeat(6,1fr);gap:6px">${byMonths(Number(view.bfy)).map(x => { const on = (view.bm || []).includes(x.ym); return `<button onclick="byMon('${x.ym}')" style="padding:10px 0;font-size:16px;${on ? 'background:#1d4ed8;color:#fff;border-color:#1d4ed8;font-weight:bold' : 'background:#fff'}">${x.m}</button>`; }).join('')}</div>
+    <div class="row" style="margin-top:6px"><span class="mute sp">${(view.bm || []).length ? '選んだ月：' + (view.bm || []).map(m => Number(m.slice(5)) + '月').join('・') : '全部の月（1年分）'}</span>${(view.bm || []).length ? '<button onclick="byMonClear()">月の選択を解除</button>' : ''}</div>
+    <label style="display:block;margin-top:10px"><input type="checkbox" style="width:auto;display:inline-block;margin:0 6px 0 0;vertical-align:middle"${view.byy ? ' checked' : ''} onchange="byYoy(this.checked)"> 前期（1年前の同じ期間）と比べる</label></div>
   <div id="byres">${byHtml()}</div>`;
 };
+function byMonths(n){   // その期の月（9月〜翌年8月）
+  const out = []; for (let i = 0; i < 12; i++) { const m = (8 + i) % 12 + 1, y = n + FY_BASE + (i >= 4 ? 1 : 0); out.push({m: m, ym: y + '/' + String(m).padStart(2, '0')}); } return out;
+}
+function byMon(ym){ view.bm = view.bm || []; const i = view.bm.indexOf(ym); if (i >= 0) view.bm.splice(i, 1); else view.bm.push(ym); view.bm.sort(); view.bsel = {}; view.by = null; render(); loadBy(); }
+function byMonClear(){ view.bm = []; view.bsel = {}; view.by = null; render(); loadBy(); }
 function byYoy(on){ view.byy = !!on; view.by = null; const e = $('#byres'); if (e) e.innerHTML = byHtml(); loadBy(); }
 async function loadBy(){
   const id = view.b; if (!id) return;
-  const r = await run('salesBy', id, {mode: view.bmode || 'staff', p: view.bp, c: view.bc, a: view.ba, from: view.bfrom, to: view.bto, yoy: !!view.byy});
+  const r = await run('salesBy', id, {mode: view.bmode || 'staff', p: view.bp, c: view.bc, a: view.ba, from: view.bfrom, to: view.bto, months: view.bm || [], yoy: !!view.byy});
   if (view.b !== id) return;
   view.by = r; const e = $('#byres'); if (e) e.innerHTML = byHtml();
 }
 function byTog(i){ const n = view.by.people[i].name; view.bsel = view.bsel || {}; if (view.bsel[n]) delete view.bsel[n]; else view.bsel[n] = 1; const e = $('#byres'); if (e) e.innerHTML = byHtml(); }
 function byClear(){ view.bsel = {}; const e = $('#byres'); if (e) e.innerHTML = byHtml(); }
 function byGo(){ view.bfrom = ($('#byf').value || '').replace(/-/g, '/'); view.bto = ($('#byt').value || '').replace(/-/g, '/'); view.by = null; const e = $('#byres'); if (e) e.innerHTML = byHtml(); loadBy(); }
-function byPick(k, v){ view.bsel = {}; if (k === 'bmode') view.bp = view.bc = view.ba = ''; if (k === 'bfy') { view.bfy = v === 'custom' ? 'custom' : Number(v); if (v !== 'custom') byFyApply(); else { view.bfrom = view.bfrom || ''; view.bto = view.bto || ''; } if (v === 'custom') { render(); return; } render(); view.by = null; loadBy(); return; } view[k] = v; view.by = null; view.bopen = {}; const e = $('#byres'); if (e) e.innerHTML = byHtml(); loadBy(); }
+function byPick(k, v){ view.bsel = {}; if (k === 'bmode') view.bp = view.bc = view.ba = ''; if (k === 'bfy') { view.bm = []; view.bfy = v === 'custom' ? 'custom' : Number(v); if (v !== 'custom') byFyApply(); else { view.bfrom = view.bfrom || ''; view.bto = view.bto || ''; } if (v === 'custom') { render(); return; } render(); view.by = null; loadBy(); return; } view[k] = v; view.by = null; view.bopen = {}; const e = $('#byres'); if (e) e.innerHTML = byHtml(); loadBy(); }
 async function byOwnerAll(i){
   const P = view.by.people[i], names = (view.by.owners || []).join('、');
   const v = prompt('「' + P.name + '」の取引先 ' + P.items.length + '件を、まとめて別の担当者に変更します。\n新しい担当者名を入力してください。' + (names ? '\n（これまでの担当者：' + names + '）' : ''), '');
@@ -465,7 +479,7 @@ function byHtml(){
   const body = shown.map(x => { const P = x.P, i = x.i; return `<details${view.bopen && view.bopen[i] ? ' open' : ''} ontoggle="view.bopen[${i}]=this.open" style="border-top:1px solid #ddd;padding:6px 0"><summary style="cursor:pointer;font-size:15px"><b>${esc(P.name)}</b>　<span class="n" style="float:right">${fy(P.total)}円</span>${r.yoy ? '<br>' + yoyTxt(P.total, P.prev || 0) : ''}</summary>
     ${r.mode === 'staff' ? `<div style="margin-top:6px"><button onclick="byOwnerAll(${i})">この担当者の取引先を、まとめて変更</button></div>` : ''}
     <table style="border-collapse:collapse;width:100%;font-size:14px;margin-top:6px"><tbody>${P.items.map((it, j) => `<tr><td>${esc(it.name)}${it.fixed ? ' <span class="mute">（担当を変更済）</span>' : it.auto ? ' <span class="mute">（自動）</span>' : ''}</td><td class="n">${fy(it.total)}${r.yoy ? '<br>' + yoyTxt(it.total, it.prev || 0) : ''}</td><td style="width:1%;white-space:nowrap">${r.mode === 'staff' ? `<button onclick="byOwner(${i},${j})">担当を変更</button>` : ''}</td></tr>`).join('')}</tbody></table></details>`; }).join('');
-  return cols + `<div class="card"><div class="row"><b style="font-size:16px" class="sp">${any ? '選んだ分の合計' : '全体の合計'}</b><b class="n">${fy(tot)}円</b></div>${r.yoy ? `<div style="text-align:right">${yoyTxt(tot, ptot)}</div><div class="mute" style="text-align:right">前期の期間：${esc(r.yoy.from)}〜${esc(r.yoy.to)}</div>` : ''}${r.yoyNeed ? '<div class="mute" style="color:#b42318">前期と比べるには、期間（いつからいつまで）を指定してください。</div>' : ''}
+  return cols + `<div class="card"><div class="row"><b style="font-size:16px" class="sp">${any ? '選んだ分の合計' : '全体の合計'}</b><b class="n">${fy(tot)}円</b></div>${r.yoy ? `<div style="text-align:right">${yoyTxt(tot, ptot)}</div><div class="mute" style="text-align:right">${(view.bm || []).length ? '比べている月：' + (view.bm || []).map(m => (Number(m.slice(0, 4)) - 1) + '年' + Number(m.slice(5)) + '月').join('・') : '前期の期間：' + esc(r.yoy.from) + '〜' + esc(r.yoy.to)}</div>` : ''}${r.yoyNeed ? '<div class="mute" style="color:#b42318">前期と比べるには、期間（いつからいつまで）を指定してください。</div>' : ''}
     <div class="mute" style="margin:4px 0 8px">${r.taxMode ? '税抜の金額です。伝票番号で重複を除いて集計しています。' : '選んだ金額の列を、そのまま合計しています。'}担当者を押すと、園ごとの内訳が出ます。</div>${pick}${r.mode === 'staff' ? '<div class="mute" style="margin:0 0 8px">担当者は、伝票ごとではなく「園ごと」に決めています。「担当を変更」で決めた担当者を優先し、決めていない園は、その園の伝票でいちばん多い自社担当者名を使います。どちらもない園は「（担当者なし）」に入ります。</div>' : ''}${body}
     ${r.skipped ? `<div class="mute" style="margin-top:6px">※見出しの形式が大きく違う ${r.skipped}件のデータは、集計に入っていません。</div>` : ''}</div>`;
 }

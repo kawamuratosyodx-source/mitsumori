@@ -1,4 +1,4 @@
-// 業務管理 河村図書教材社  v3.0.2  (2026-12-11)
+// 業務管理 河村図書教材社  v3.0.4  (2026-12-11)
 import { CONFIG, TABLES, NUMERIC } from './config.js';
 import { verifyAccess, login, getSecurity, checkAdmin, checkCommon, hashPw, ADMIN_NAME } from './auth.js';
 import { quoteHtml, requestHtml } from './pdf.js';
@@ -767,12 +767,13 @@ const API = {
     const amt = taxMode ? cats.map(num).join('+') : num(aI);
     const ymd = v => { const m = /^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})$/.exec(String(v || '').trim()); return m ? m[1] + '/' + m[2].padStart(2, '0') + '/' + m[3].padStart(2, '0') : ''; };
     const inList = ids.map(() => '?').join(',');
-    const runQ = async (f, t) => {
+    const runQ = async (f, t, ms) => {
       const binds = ids.slice();
       let where = taxMode ? `id IN (SELECT MIN(id) FROM sales_rows WHERE batch IN (${inList}) GROUP BY ${J(slipI)})` : `batch IN (${inList})`;
       if (dateI >= 0) {
         if (f) { where += ` AND ${J(dateI)} >= ?`; binds.push(f); }
         if (t) { where += ` AND ${J(dateI)} <= ?`; binds.push(t); }
+        if (ms && ms.length) { where += ` AND substr(${J(dateI)},1,7) IN (${ms.map(() => '?').join(',')})`; ms.forEach(m => binds.push(m)); }
       }
       const sql = `SELECT ${J(pI)} AS p, ${J(cI)} AS c, SUM(${amt}) AS s, COUNT(*) AS n FROM sales_rows WHERE ${where} GROUP BY p, c`;
       const key = 'tx:by' + hashKey(sql + '|' + binds.join(','));
@@ -786,7 +787,8 @@ const API = {
       return rows;
     };
     const f = ymd(opt.from), t = ymd(opt.to);
-    const rows = await runQ(f, t);
+    const months = (Array.isArray(opt.months) ? opt.months : []).map(m => String(m).replace(/-/g, '/')).filter(m => /^\d{4}\/\d{2}$/.test(m)).slice(0, 12);
+    const rows = await runQ(f, t, months);
     const R = x => Math.round(Number(x) || 0);
     let ov = {};
     try { const o = await env.DB.prepare("SELECT value FROM settings WHERE key = 'salesowner'").first(); if (o) ov = JSON.parse(o.value) || {}; } catch (e) {}
@@ -833,7 +835,7 @@ const API = {
       else {
         const prevYmd = v => { const m = /^(\d{4})\/(\d{2})\/(\d{2})$/.exec(v); const y = Number(m[1]) - 1, mo = Number(m[2]); let d = Number(m[3]); const last = new Date(Date.UTC(y, mo, 0)).getUTCDate(); if (d > last) d = last; return y + '/' + String(mo).padStart(2, '0') + '/' + String(d).padStart(2, '0'); };
         const pf = prevYmd(f), pt = prevYmd(t);
-        const pmap = agg(await runQ(pf, pt));
+        const pmap = agg(await runQ(pf, pt, months.map(m => (Number(m.slice(0, 4)) - 1) + m.slice(4))));
         base.yoy = { from: pf, to: pt, total: 0 };
         for (const k of Object.keys(pmap)) base.yoy.total += pmap[k].total;
         const pit = {};
