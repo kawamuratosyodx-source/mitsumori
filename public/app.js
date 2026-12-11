@@ -1,4 +1,4 @@
-// 業務管理 河村図書教材社  v3.0.4  (2026-12-11)
+// 業務管理 河村図書教材社  v3.0.5  (2026-12-11)
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const yen = n => Number(n || 0).toLocaleString('ja-JP');
@@ -73,6 +73,7 @@ const V = {};
 // ----- 改正点のお知らせ(新しい版になって最初に開いたとき、ポップアップで表示) -----
 // 版を上げるたびに、いちばん上に1件足す(v: 版、d: 日付、t: 見出し、i: 変更点)
 const NEWS = [
+  {v: '3.0.5', d: '2026/12/11', t: '担当者を「選ぶ」形に／A4印刷', i: ['担当者別の売上で「担当を変更」「まとめて変更」を押すと、いま入力してあるデータにある担当者の一覧から選べます（名前を打つ必要はありません）', '一覧に無い人は「＋ 新しい担当者を入力する…」で追加できます。「自動」を選ぶと、その園の伝票でいちばん多い自社担当者名に戻ります', '担当者別の売上に「🖨 A4で印刷する」を追加。担当者ごと・取引先ごとの表を、A4縦で印刷できます（選んだ事業年度・月・担当者、前期比較もそのまま出ます）']},
   {v: '3.0.4', d: '2026/12/11', t: '担当者別の売上：月ごとの集計', i: ['事業年度の下に「9 10 11 12 1 …」の月のボタンを追加。押した月だけを集計できます（複数の月もOK。選んだ月は色が変わります。選ばないと1年分）', '「前期と比べる」は、選んだ月と、1年前の同じ月を比べます']},
   {v: '3.0.3', d: '2026/12/11', t: '担当者別の売上：事業年度だけで選ぶ', i: ['事業年度の選択肢を、第62期（使い始めた期）からにしました。売上データを取り込んで新しい期になると、自動で選択肢が増えます', '集計に使う売上データは、常に取り込んだものすべてにしました（データの選択は無くしました）', '「期間を自分で指定する」は外し、事業年度だけで選ぶ形にしました']},
   {v: '3.0.2', d: '2026/12/11', t: '担当者が「コード」で出る不具合の修正', i: ['担当者別の売上で、担当者の列に「自社担当者コード」が選ばれ、名前でなくコードが出ることがありました。「自社担当者名」の列を優先して選ぶようにしました', 'うまく選ばれないときは、画面の「集計に使う列」から、担当者の名前が入っている列を選べます']},
@@ -109,7 +110,7 @@ function closeNews(){ try { localStorage.setItem('seenver', APPVER); } catch (e)
 // ----- 新しい版への自動切り替え -----
 // iPad・iPhoneのホーム画面から開いたアプリは、閉じずに置いておくと、古い画面のまま残る。
 // 開き直したとき・「更新」を押したときに、サーバーの版と比べて、違えば新しい画面を読み込み直す
-const APPVER = '3.0.4';
+const APPVER = '3.0.5';
 async function checkVer(){
   try {
     const r = await fetch('/version.json?t=' + Date.now(), {cache: 'no-store'}); const j = await r.json();
@@ -427,6 +428,32 @@ function byMonths(n){   // その期の月（9月〜翌年8月）
 }
 function byMon(ym){ view.bm = view.bm || []; const i = view.bm.indexOf(ym); if (i >= 0) view.bm.splice(i, 1); else view.bm.push(ym); view.bm.sort(); view.bsel = {}; view.by = null; render(); loadBy(); }
 function byMonClear(){ view.bm = []; view.bsel = {}; view.by = null; render(); loadBy(); }
+function byPrintHtml(){
+  const r = view.by, sl = view.bsel || {}, any = Object.keys(sl).length > 0;
+  const people = r.people.filter(P => !any || sl[P.name]);
+  const yoy = !!r.yoy;
+  const co = (DB.company && DB.company.name) || '', now = new Date(), stamp = now.getFullYear() + '/' + (now.getMonth() + 1) + '/' + now.getDate();
+  const n = Number(view.bfy), rg = fyRange(n), bm = view.bm || [];
+  const per = '第' + n + '期（' + rg.from + '〜' + rg.to + '）' + (bm.length ? '　' + bm.map(m => Number(m.slice(5)) + '月').join('・') + 'のみ' : '');
+  const dif = (c, p) => { const d = c - p; return (d > 0 ? '+' : d < 0 ? '-' : '±') + fy(Math.abs(d)); };
+  const pct = (c, p) => p ? (c - p >= 0 ? '+' : '-') + Math.abs(Math.round((c - p) / p * 1000) / 10) + '%' : '';
+  const css = `@page{size:A4 portrait;margin:12mm}*{box-sizing:border-box}body{font-family:"Hiragino Sans","Yu Gothic","Meiryo",sans-serif;color:#111;margin:0;font-size:10.5pt;line-height:1.45}
+    .hd{display:flex;justify-content:space-between;align-items:baseline;border-bottom:2px solid #333;padding-bottom:4px;margin-bottom:6px}.hd h1{font-size:16pt;margin:0}.hd span{font-size:9pt;color:#444}
+    .sub{font-size:10pt;margin-bottom:8px}.sec{break-inside:auto;margin-bottom:10px}
+    table{border-collapse:collapse;width:100%}th,td{border-bottom:.5pt solid #999;padding:2px 6px;text-align:right}th{background:#eee;font-size:9pt}td:first-child,th:first-child{text-align:left}tr{break-inside:avoid}
+    .ph td{background:#dfe8f5;font-weight:700;font-size:11.5pt;border-top:1.2pt solid #333}.tot td{font-weight:700;border-top:1.5pt solid #333;font-size:11.5pt}.sm{font-size:8.5pt;color:#444}.empty{padding:20px;color:#666}`;
+  const head = `<tr><th>担当者／取引先</th><th>売上（税抜）</th>${yoy ? '<th>前期</th><th>増減</th><th>増減率</th>' : ''}</tr>`;
+  const rows = people.map(P => `<tr class="ph"><td>${esc(P.name)}</td><td>${fy(P.total)}</td>${yoy ? `<td>${fy(P.prev || 0)}</td><td>${dif(P.total, P.prev || 0)}</td><td>${pct(P.total, P.prev || 0)}</td>` : ''}</tr>` +
+    P.items.map(it => `<tr><td>　${esc(it.name)}</td><td>${fy(it.total)}</td>${yoy ? `<td>${fy(it.prev || 0)}</td><td>${dif(it.total, it.prev || 0)}</td><td>${pct(it.total, it.prev || 0)}</td>` : ''}</tr>`).join('')).join('');
+  const tot = people.reduce((a, P) => a + P.total, 0), ptot = people.reduce((a, P) => a + (P.prev || 0), 0);
+  const totRow = `<tr class="tot"><td>合計</td><td>${fy(tot)}</td>${yoy ? `<td>${fy(ptot)}</td><td>${dif(tot, ptot)}</td><td>${pct(tot, ptot)}</td>` : ''}</tr>`;
+  return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>担当者別売上 ${stamp}</title><style>${css}</style></head><body>
+    <div class="hd"><h1>担当者別・取引先別の売上</h1><span>${esc(co)}　出力日 ${stamp}</span></div>
+    <div class="sub">${esc(per)}${yoy ? '　（前期＝1年前の同じ' + (bm.length ? '月' : '期間') + '）' : ''}${any ? '　※選んだ担当者のみ' : ''}</div>
+    ${people.length ? `<table><thead>${head}</thead><tbody>${rows}${totRow}</tbody></table>` : '<div class="empty">集計できるデータがありません</div>'}
+    <div class="sm" style="margin-top:6px">金額は税抜（円）。担当者は園（取引先）ごとに決めたものです。</div></body></html>`;
+}
+function byPrint(){ if (!view.by || !view.by.people) return alert('集計が終わってから押してください'); viewDoc({html: byPrintHtml()}); }
 function byYoy(on){ view.byy = !!on; view.by = null; const e = $('#byres'); if (e) e.innerHTML = byHtml(); loadBy(); }
 async function loadBy(){
   const id = view.b; if (!id) return;
@@ -438,20 +465,36 @@ function byTog(i){ const n = view.by.people[i].name; view.bsel = view.bsel || {}
 function byClear(){ view.bsel = {}; const e = $('#byres'); if (e) e.innerHTML = byHtml(); }
 function byGo(){ view.bfrom = ($('#byf').value || '').replace(/-/g, '/'); view.bto = ($('#byt').value || '').replace(/-/g, '/'); view.by = null; const e = $('#byres'); if (e) e.innerHTML = byHtml(); loadBy(); }
 function byPick(k, v){ view.bsel = {}; if (k === 'bmode') view.bp = view.bc = view.ba = ''; if (k === 'bfy') { view.bm = []; view.bfy = v === 'custom' ? 'custom' : Number(v); if (v !== 'custom') byFyApply(); else { view.bfrom = view.bfrom || ''; view.bto = view.bto || ''; } if (v === 'custom') { render(); return; } render(); view.by = null; loadBy(); return; } view[k] = v; view.by = null; view.bopen = {}; const e = $('#byres'); if (e) e.innerHTML = byHtml(); loadBy(); }
-async function byOwnerAll(i){
-  const P = view.by.people[i], names = (view.by.owners || []).join('、');
-  const v = prompt('「' + P.name + '」の取引先 ' + P.items.length + '件を、まとめて別の担当者に変更します。\n新しい担当者名を入力してください。' + (names ? '\n（これまでの担当者：' + names + '）' : ''), '');
-  if (v === null || !v.trim()) return;
-  if (!confirm(P.items.length + '件の取引先の担当者を「' + v.trim() + '」に変更します。よろしいですか？\n（あとで1件ずつ直すことも、元に戻すこともできます）')) return;
-  await run('saveSalesOwnerBulk', P.items.map(it => it.name), v.trim());
-  view.by = null; const e = $('#byres'); if (e) e.innerHTML = byHtml(); loadBy();
+function byOwnerNames(){
+  const set = new Set(((view.by && view.by.owners) || []).concat(DB.memoStaff || []));
+  return Array.from(set).filter(n => n && !/^（/.test(n)).sort();
 }
-async function byOwner(i, j){
-  const P = view.by.people[i], it = P.items[j];
-  const names = (view.by.owners || []).join('、');
-  const v = prompt('「' + it.name + '」の担当者を入力してください。\n空にして OK を押すと、元のCSVの担当者（' + (it.fixed ? it.orig : P.name) + '）に戻ります。' + (names ? '\n（これまでの担当者：' + names + '）' : ''), it.fixed ? P.name : '');
-  if (v === null) return;
-  await run('saveSalesOwner', it.name, v.trim());
+// 担当者を「選ぶ」画面（いま入力してあるデータにある担当者から選ぶ）
+function byOwner(i, j){ byOwnerOpen(i, j); }
+function byOwnerAll(i){ byOwnerOpen(i, -1); }
+function byOwnerOpen(i, j){
+  const P = view.by.people[i], one = j >= 0, it = one ? P.items[j] : null;
+  const cur = one ? (it.fixed ? P.name : '') : '';
+  const names = byOwnerNames();
+  const title = one ? '「' + esc(it.name) + '」の担当者' : '「' + esc(P.name) + '」の取引先 ' + P.items.length + '件の担当者';
+  const sub = one ? (it.fixed ? '決めた担当者を変えます。' : (it.orig || it.auto ? '' : '')) : 'この担当者の取引先を、まとめて別の担当者に変えます。';
+  const o = document.createElement('div'); o.id = 'byov';
+  o.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:60;display:flex;align-items:center;justify-content:center';
+  o.innerHTML = `<div class="card" style="width:min(92vw,420px);margin:0"><b style="font-size:16px">${title}</b><div class="mute" style="margin:4px 0">${sub}担当者を選んでください。</div>
+    <select id="byovs" style="width:100%">${one ? `<option value="">（自動：その園の伝票でいちばん多い自社担当者名${it.fixed && it.orig ? '＝' + esc(it.orig) : ''}）</option>` : '<option value="" disabled selected>選んでください</option>'}${names.map(n => `<option value="${esc(n)}"${n === cur ? ' selected' : ''}>${esc(n)}</option>`).join('')}<option value="__new">＋ 新しい担当者を入力する…</option></select>
+    <div class="row" style="margin-top:12px"><button class="pri" onclick="byOwnerOk(${i},${j})">決定</button><button onclick="byOwnerClose()">キャンセル</button></div></div>`;
+  document.body.appendChild(o);
+}
+function byOwnerClose(){ const o = $('#byov'); if (o) o.remove(); }
+async function byOwnerOk(i, j){
+  const P = view.by.people[i], one = j >= 0;
+  let v = $('#byovs').value;
+  if (!one && !v) return alert('担当者を選んでください');
+  if (v === '__new') { v = (prompt('新しい担当者の名前を入力してください') || '').trim(); if (!v) return; }
+  if (!one && !confirm(P.items.length + '件の取引先の担当者を「' + v + '」に変更します。よろしいですか？\n（あとで1件ずつ直すことも、元に戻すこともできます）')) return;
+  byOwnerClose();
+  if (one) await run('saveSalesOwner', P.items[j].name, v);
+  else await run('saveSalesOwnerBulk', P.items.map(x => x.name), v);
   view.by = null; const e = $('#byres'); if (e) e.innerHTML = byHtml(); loadBy();
 }
 function yoyTxt(cur, prev){
@@ -480,7 +523,7 @@ function byHtml(){
     ${r.mode === 'staff' ? `<div style="margin-top:6px"><button onclick="byOwnerAll(${i})">この担当者の取引先を、まとめて変更</button></div>` : ''}
     <table style="border-collapse:collapse;width:100%;font-size:14px;margin-top:6px"><tbody>${P.items.map((it, j) => `<tr><td>${esc(it.name)}${it.fixed ? ' <span class="mute">（担当を変更済）</span>' : it.auto ? ' <span class="mute">（自動）</span>' : ''}</td><td class="n">${fy(it.total)}${r.yoy ? '<br>' + yoyTxt(it.total, it.prev || 0) : ''}</td><td style="width:1%;white-space:nowrap">${r.mode === 'staff' ? `<button onclick="byOwner(${i},${j})">担当を変更</button>` : ''}</td></tr>`).join('')}</tbody></table></details>`; }).join('');
   return cols + `<div class="card"><div class="row"><b style="font-size:16px" class="sp">${any ? '選んだ分の合計' : '全体の合計'}</b><b class="n">${fy(tot)}円</b></div>${r.yoy ? `<div style="text-align:right">${yoyTxt(tot, ptot)}</div><div class="mute" style="text-align:right">${(view.bm || []).length ? '比べている月：' + (view.bm || []).map(m => (Number(m.slice(0, 4)) - 1) + '年' + Number(m.slice(5)) + '月').join('・') : '前期の期間：' + esc(r.yoy.from) + '〜' + esc(r.yoy.to)}</div>` : ''}${r.yoyNeed ? '<div class="mute" style="color:#b42318">前期と比べるには、期間（いつからいつまで）を指定してください。</div>' : ''}
-    <div class="mute" style="margin:4px 0 8px">${r.taxMode ? '税抜の金額です。伝票番号で重複を除いて集計しています。' : '選んだ金額の列を、そのまま合計しています。'}担当者を押すと、園ごとの内訳が出ます。</div>${pick}${r.mode === 'staff' ? '<div class="mute" style="margin:0 0 8px">担当者は、伝票ごとではなく「園ごと」に決めています。「担当を変更」で決めた担当者を優先し、決めていない園は、その園の伝票でいちばん多い自社担当者名を使います。どちらもない園は「（担当者なし）」に入ります。</div>' : ''}${body}
+    <div class="mute" style="margin:4px 0 8px">${r.taxMode ? '税抜の金額です。伝票番号で重複を除いて集計しています。' : '選んだ金額の列を、そのまま合計しています。'}担当者を押すと、園ごとの内訳が出ます。</div><div class="row" style="margin-bottom:8px"><button onclick="byPrint()">🖨 A4で印刷する</button></div>${pick}${r.mode === 'staff' ? '<div class="mute" style="margin:0 0 8px">担当者は、伝票ごとではなく「園ごと」に決めています。「担当を変更」で決めた担当者を優先し、決めていない園は、その園の伝票でいちばん多い自社担当者名を使います。どちらもない園は「（担当者なし）」に入ります。</div>' : ''}${body}
     ${r.skipped ? `<div class="mute" style="margin-top:6px">※見出しの形式が大きく違う ${r.skipped}件のデータは、集計に入っていません。</div>` : ''}</div>`;
 }
 V.latepay = () => {
