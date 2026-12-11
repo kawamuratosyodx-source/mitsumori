@@ -1,4 +1,4 @@
-// 業務管理 河村図書教材社  v3.0.0  (2026-12-11)
+// 業務管理 河村図書教材社  v3.0.1  (2026-12-11)
 import { CONFIG, TABLES, NUMERIC } from './config.js';
 import { verifyAccess, login, getSecurity, checkAdmin, checkCommon, hashPw, ADMIN_NAME } from './auth.js';
 import { quoteHtml, requestHtml } from './pdf.js';
@@ -742,7 +742,7 @@ const API = {
     const nh = head.map(normH), idx = nm => nm ? nh.indexOf(normH(nm)) : -1;
     const find = (...res) => { for (const re of res) { const i = head.findIndex(h => re.test(h)); if (i >= 0) return i; } return -1; };
     const mode = ['staff', 'item', 'cust'].includes(opt.mode) ? opt.mode : 'staff';
-    const fStaff = () => find(/^担当者名?$/, /担当/);
+    const fStaff = () => find(/自社.*担当/, /^担当者名?$/, /^(?!.*(得意先|取引先|顧客|相手)).*担当/);
     const fCust = () => find(/^(得意先名称?|取引先名称?|顧客名|請求先名称?)$/, /(得意先|取引先|顧客).*名/, /得意先|取引先|顧客/);
     const fItem = () => find(/^(商品名称?|品名|品目名?)$/, /商品.*名|品名|品目/, /商品/);
     let pI = idx(opt.p), cI = idx(opt.c);
@@ -789,15 +789,39 @@ const API = {
     const R = x => Math.round(Number(x) || 0);
     let ov = {};
     try { const o = await env.DB.prepare("SELECT value FROM settings WHERE key = 'salesowner'").first(); if (o) ov = JSON.parse(o.value) || {}; } catch (e) {}
+    // 園(取引先)ごとの担当者: 画面で決めた担当者を優先し、なければ、その園の伝票でいちばん多い「自社担当者名」を使う
+    //  (伝票の自社担当者名は、空だったり間違っていたりするため、伝票ごとには見ない)
+    const dom = {};
+    if (mode === 'staff') {
+      const w = taxMode ? `id IN (SELECT MIN(id) FROM sales_rows WHERE batch IN (${inList}) GROUP BY ${J(slipI)})` : `batch IN (${inList})`;
+      const sql2 = `SELECT ${J(cI)} AS c, ${J(pI)} AS p, COUNT(*) AS n FROM sales_rows WHERE ${w} GROUP BY c, p`;
+      const k2 = 'tx:bd' + hashKey(sql2 + '|' + ids.join(','));
+      let r2 = null;
+      const v2 = await env.DB.prepare('SELECT value FROM settings WHERE key = ?').bind(k2).first();
+      if (v2) { try { r2 = JSON.parse(v2.value); } catch (e) {} }
+      if (!r2) {
+        r2 = ((await env.DB.prepare(sql2).bind(...ids).all()).results) || [];
+        try { await env.DB.prepare('INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').bind(k2, JSON.stringify(r2)).run(); } catch (e) {}
+      }
+      const cnt = {};
+      for (const x of r2) {
+        const c = String(x.c == null ? '' : x.c).trim(), q = String(x.p == null ? '' : x.p).trim();
+        if (!c || !q) continue;
+        const o = cnt[c] = cnt[c] || {}; o[q] = (o[q] || 0) + (Number(x.n) || 0);
+      }
+      for (const c of Object.keys(cnt)) { let best = '', bn = -1; for (const q of Object.keys(cnt[c])) if (cnt[c][q] > bn || (cnt[c][q] === bn && q < best)) { best = q; bn = cnt[c][q]; } dom[c] = best; }
+    }
     const agg = rs => {
       const map = {};
       for (const x of rs) {
         const cn = String(x.c == null ? '' : x.c).trim() || (mode === 'cust' ? '（商品なし）' : '（取引先なし）');
-        const orig = String(x.p == null ? '' : x.p).trim() || (mode === 'staff' ? '（担当者なし）' : mode === 'item' ? '（商品なし）' : '（取引先なし）');
+        const orig = String(x.p == null ? '' : x.p).trim() || (mode === 'item' ? '（商品なし）' : mode === 'cust' ? '（取引先なし）' : '（担当者なし）');
         const fixed = mode === 'staff' && Object.prototype.hasOwnProperty.call(ov, cn) && ov[cn];
-        const pn = fixed ? String(ov[cn]) : orig;
+        const pn = mode === 'staff' ? (fixed ? String(ov[cn]) : (dom[cn] || '（担当者なし）')) : orig;
         const P = map[pn] = map[pn] || { name: pn, total: 0, n: 0, items: [] };
-        P.items.push({ name: cn, total: R(x.s), n: x.n, fixed: !!fixed, orig: fixed ? orig : '' }); P.total += R(x.s); P.n += x.n;
+        let it = P.items.find(y => y.name === cn);
+        if (!it) P.items.push(it = { name: cn, total: 0, n: 0, fixed: !!fixed, orig: fixed ? (dom[cn] || '') : '', auto: mode === 'staff' && !fixed && !!dom[cn] });
+        it.total += R(x.s); it.n += x.n; P.total += R(x.s); P.n += x.n;
       }
       return map;
     };
