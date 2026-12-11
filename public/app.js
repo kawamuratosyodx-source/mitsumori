@@ -1,4 +1,4 @@
-// 業務管理 河村図書教材社  v3.0.6  (2026-12-11)
+// 業務管理 河村図書教材社  v3.0.7  (2026-12-11)
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const yen = n => Number(n || 0).toLocaleString('ja-JP');
@@ -73,6 +73,7 @@ const V = {};
 // ----- 改正点のお知らせ(新しい版になって最初に開いたとき、ポップアップで表示) -----
 // 版を上げるたびに、いちばん上に1件足す(v: 版、d: 日付、t: 見出し、i: 変更点)
 const NEWS = [
+  {v: '3.0.7', d: '2026/12/11', t: 'チェックした取引先の担当者を一括変更', i: ['担当者別の売上の取引先の左にチェック欄を追加。チェックした取引先の担当者を、画面下に出る「担当者を変更」から、まとめて変えられます（担当者は一覧から選びます。「自動に戻す」も選べます）', '担当者ごとの「全部チェック」も追加しました', '前の版の「住所で担当者を割り当てる」は外しました']},
   {v: '3.0.6', d: '2026/12/11', t: '住所で担当者をまとめて割り当て', i: ['担当者別の売上の「（担当者なし）」の中に「📍 住所で担当者を割り当てる」を追加。豊橋市・田原市・豊川市旧小坂井町は「宮林　秀始」、豊川市・新城市・それ以外は「山田　桂治」を、まとめて設定します（確認の画面が出ます）', '住所は、顧客マスタの住所を使います。住所が無い園は「それ以外」に入ります']},
   {v: '3.0.5', d: '2026/12/11', t: '担当者を「選ぶ」形に／A4印刷', i: ['担当者別の売上で「担当を変更」「まとめて変更」を押すと、いま入力してあるデータにある担当者の一覧から選べます（名前を打つ必要はありません）', '一覧に無い人は「＋ 新しい担当者を入力する…」で追加できます。「自動」を選ぶと、その園の伝票でいちばん多い自社担当者名に戻ります', '担当者別の売上に「🖨 A4で印刷する」を追加。担当者ごと・取引先ごとの表を、A4縦で印刷できます（選んだ事業年度・月・担当者、前期比較もそのまま出ます）']},
   {v: '3.0.4', d: '2026/12/11', t: '担当者別の売上：月ごとの集計', i: ['事業年度の下に「9 10 11 12 1 …」の月のボタンを追加。押した月だけを集計できます（複数の月もOK。選んだ月は色が変わります。選ばないと1年分）', '「前期と比べる」は、選んだ月と、1年前の同じ月を比べます']},
@@ -111,7 +112,7 @@ function closeNews(){ try { localStorage.setItem('seenver', APPVER); } catch (e)
 // ----- 新しい版への自動切り替え -----
 // iPad・iPhoneのホーム画面から開いたアプリは、閉じずに置いておくと、古い画面のまま残る。
 // 開き直したとき・「更新」を押したときに、サーバーの版と比べて、違えば新しい画面を読み込み直す
-const APPVER = '3.0.6';
+const APPVER = '3.0.7';
 async function checkVer(){
   try {
     const r = await fetch('/version.json?t=' + Date.now(), {cache: 'no-store'}); const j = await r.json();
@@ -466,32 +467,6 @@ function byTog(i){ const n = view.by.people[i].name; view.bsel = view.bsel || {}
 function byClear(){ view.bsel = {}; const e = $('#byres'); if (e) e.innerHTML = byHtml(); }
 function byGo(){ view.bfrom = ($('#byf').value || '').replace(/-/g, '/'); view.bto = ($('#byt').value || '').replace(/-/g, '/'); view.by = null; const e = $('#byres'); if (e) e.innerHTML = byHtml(); loadBy(); }
 function byPick(k, v){ view.bsel = {}; if (k === 'bmode') view.bp = view.bc = view.ba = ''; if (k === 'bfy') { view.bm = []; view.bfy = v === 'custom' ? 'custom' : Number(v); if (v !== 'custom') byFyApply(); else { view.bfrom = view.bfrom || ''; view.bto = view.bto || ''; } if (v === 'custom') { render(); return; } render(); view.by = null; loadBy(); return; } view[k] = v; view.by = null; view.bopen = {}; const e = $('#byres'); if (e) e.innerHTML = byHtml(); loadBy(); }
-// 担当が決まっていない園に、住所（顧客マスタ）で担当者を割り当てる
-const ADDR_RULES = [
-  {name: '宮林　秀始', sur: '宮林', re: /豊橋市|田原市|豊川市小坂井町/, label: '豊橋市・田原市・豊川市旧小坂井町'},
-  {name: '山田　桂治', sur: '山田', re: null, label: '豊川市・新城市・それ以外'}   // 上に当てはまらないもの
-];
-function byAddrPlan(i){
-  const P = view.by.people[i], nn = v => String(v || '').normalize('NFKC').replace(/[\s\u3000]/g, '').toLowerCase();
-  const adr = {}; (DB.customers || []).forEach(c => { adr[nn(c.name)] = String(c.address || '').normalize('NFKC'); });
-  const names = byOwnerNames();
-  const pick = r => names.find(n => nn(n).startsWith(r.sur)) || r.name;   // すでに同じ人がいれば、その表記を使う
-  const g = [{r: ADDR_RULES[0], who: pick(ADDR_RULES[0]), items: []}, {r: ADDR_RULES[1], who: pick(ADDR_RULES[1]), items: []}];
-  let noAddr = 0;
-  P.items.forEach(it => {
-    const a = adr[nn(it.name)];
-    if (a === undefined || !a) noAddr++;
-    (a && ADDR_RULES[0].re.test(a) ? g[0] : g[1]).items.push(it.name);
-  });
-  return {g: g, noAddr: noAddr, n: P.items.length};
-}
-async function byAddrAssign(i){
-  const pl = byAddrPlan(i);
-  const msg = '担当が決まっていない ' + pl.n + '件の取引先に、住所で担当者を割り当てます。\n\n・' + pl.g[0].who + '（' + pl.g[0].r.label + '）：' + pl.g[0].items.length + '件\n・' + pl.g[1].who + '（' + pl.g[1].r.label + '）：' + pl.g[1].items.length + '件' + (pl.noAddr ? '\n\n※住所が顧客マスタに無い園が ' + pl.noAddr + '件あります（「それ以外」として ' + pl.g[1].who + ' に入ります）。' : '') + '\n\nよろしいですか？（あとで1件ずつ直せます）';
-  if (!confirm(msg)) return;
-  for (const x of pl.g) if (x.items.length) await run('saveSalesOwnerBulk', x.items, x.who);
-  view.by = null; const e = $('#byres'); if (e) e.innerHTML = byHtml(); loadBy();
-}
 function byOwnerNames(){
   const set = new Set(((view.by && view.by.owners) || []).concat(DB.memoStaff || []));
   return Array.from(set).filter(n => n && !/^（/.test(n)).sort();
@@ -499,29 +474,39 @@ function byOwnerNames(){
 // 担当者を「選ぶ」画面（いま入力してあるデータにある担当者から選ぶ）
 function byOwner(i, j){ byOwnerOpen(i, j); }
 function byOwnerAll(i){ byOwnerOpen(i, -1); }
+function byChkCount(){ return Object.keys(view.bchk || {}).length; }
+function byChkBar(){ const n = byChkCount(); return `<div id="bychkbar" style="position:sticky;bottom:8px;z-index:5;background:#fff;border:2px solid #1d4ed8;border-radius:10px;padding:8px 10px;margin:8px 0;box-shadow:0 2px 8px rgba(0,0,0,.2);display:${n ? 'block' : 'none'}"><div class="row"><b class="sp" id="bychkn">チェックした取引先：${n}件</b><button class="pri" onclick="byOwnerOpen(0,-2)">担当者を変更</button><button onclick="byChkClear()">チェックを外す</button></div></div>`; }
+function byChkUpdate(){ const n = byChkCount(), b = $('#bychkbar'); if (b) { b.style.display = n ? 'block' : 'none'; $('#bychkn').textContent = 'チェックした取引先：' + n + '件'; } }
+function byChk(el, i, j){ const nm = view.by.people[i].items[j].name; view.bchk = view.bchk || {}; if (el.checked) view.bchk[nm] = 1; else delete view.bchk[nm]; byChkUpdate(); }
+function byChkAll(i){ view.bchk = view.bchk || {}; view.by.people[i].items.forEach(it => { view.bchk[it.name] = 1; }); const e = $('#byres'); if (e) e.innerHTML = byHtml(); }
+function byChkClear(){ view.bchk = {}; const e = $('#byres'); if (e) e.innerHTML = byHtml(); }
 function byOwnerOpen(i, j){
-  const P = view.by.people[i], one = j >= 0, it = one ? P.items[j] : null;
+  const chk = j === -2;
+  const P = chk ? null : view.by.people[i], one = j >= 0, it = one ? P.items[j] : null;
   const cur = one ? (it.fixed ? P.name : '') : '';
   const names = byOwnerNames();
-  const title = one ? '「' + esc(it.name) + '」の担当者' : '「' + esc(P.name) + '」の取引先 ' + P.items.length + '件の担当者';
-  const sub = one ? (it.fixed ? '決めた担当者を変えます。' : (it.orig || it.auto ? '' : '')) : 'この担当者の取引先を、まとめて別の担当者に変えます。';
+  const title = chk ? 'チェックした取引先 ' + byChkCount() + '件の担当者' : one ? '「' + esc(it.name) + '」の担当者' : '「' + esc(P.name) + '」の取引先 ' + P.items.length + '件の担当者';
+  const sub = chk ? 'チェックした取引先を、まとめて同じ担当者にします。' : one ? (it.fixed ? '決めた担当者を変えます。' : '') : 'この担当者の取引先を、まとめて別の担当者に変えます。';
   const o = document.createElement('div'); o.id = 'byov';
   o.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:60;display:flex;align-items:center;justify-content:center';
   o.innerHTML = `<div class="card" style="width:min(92vw,420px);margin:0"><b style="font-size:16px">${title}</b><div class="mute" style="margin:4px 0">${sub}担当者を選んでください。</div>
-    <select id="byovs" style="width:100%">${one ? `<option value="">（自動：その園の伝票でいちばん多い自社担当者名${it.fixed && it.orig ? '＝' + esc(it.orig) : ''}）</option>` : '<option value="" disabled selected>選んでください</option>'}${names.map(n => `<option value="${esc(n)}"${n === cur ? ' selected' : ''}>${esc(n)}</option>`).join('')}<option value="__new">＋ 新しい担当者を入力する…</option></select>
+    <select id="byovs" style="width:100%">${one ? `<option value="">（自動：その園の伝票でいちばん多い自社担当者名${it.fixed && it.orig ? '＝' + esc(it.orig) : ''}）</option>` : chk ? '<option value="" disabled selected>選んでください</option><option value="__auto">（自動に戻す）</option>' : '<option value="" disabled selected>選んでください</option>'}${names.map(n => `<option value="${esc(n)}"${n === cur ? ' selected' : ''}>${esc(n)}</option>`).join('')}<option value="__new">＋ 新しい担当者を入力する…</option></select>
     <div class="row" style="margin-top:12px"><button class="pri" onclick="byOwnerOk(${i},${j})">決定</button><button onclick="byOwnerClose()">キャンセル</button></div></div>`;
   document.body.appendChild(o);
 }
 function byOwnerClose(){ const o = $('#byov'); if (o) o.remove(); }
 async function byOwnerOk(i, j){
-  const P = view.by.people[i], one = j >= 0;
+  const chk = j === -2, one = j >= 0, P = chk ? null : view.by.people[i];
   let v = $('#byovs').value;
   if (!one && !v) return alert('担当者を選んでください');
   if (v === '__new') { v = (prompt('新しい担当者の名前を入力してください') || '').trim(); if (!v) return; }
-  if (!one && !confirm(P.items.length + '件の取引先の担当者を「' + v + '」に変更します。よろしいですか？\n（あとで1件ずつ直すことも、元に戻すこともできます）')) return;
+  if (v === '__auto') v = '';
+  const names = chk ? Object.keys(view.bchk || {}) : one ? [P.items[j].name] : P.items.map(x => x.name);
+  if (!one && !confirm(names.length + '件の取引先の担当者を「' + (v || '自動') + '」に変更します。よろしいですか？\n（あとで1件ずつ直すことも、元に戻すこともできます）')) return;
   byOwnerClose();
-  if (one) await run('saveSalesOwner', P.items[j].name, v);
-  else await run('saveSalesOwnerBulk', P.items.map(x => x.name), v);
+  if (one) await run('saveSalesOwner', names[0], v);
+  else await run('saveSalesOwnerBulk', names, v);
+  if (chk) view.bchk = {};
   view.by = null; const e = $('#byres'); if (e) e.innerHTML = byHtml(); loadBy();
 }
 function yoyTxt(cur, prev){
@@ -547,10 +532,10 @@ function byHtml(){
     <div class="row" style="margin:6px 0"><button onclick="byClear()">全部表示に戻す</button></div>
     <div style="max-height:220px;overflow:auto;font-size:14px">${r.people.map((P, i) => `<label style="display:block;margin:4px 0"><input type="checkbox" style="width:auto;display:inline-block;margin:0 6px 0 0;vertical-align:middle" ${sl[P.name] ? 'checked' : ''} onchange="byTog(${i})"> ${esc(P.name)}</label>`).join('')}</div></details>`;
   const body = shown.map(x => { const P = x.P, i = x.i; return `<details${view.bopen && view.bopen[i] ? ' open' : ''} ontoggle="view.bopen[${i}]=this.open" style="border-top:1px solid #ddd;padding:6px 0"><summary style="cursor:pointer;font-size:15px"><b>${esc(P.name)}</b>　<span class="n" style="float:right">${fy(P.total)}円</span>${r.yoy ? '<br>' + yoyTxt(P.total, P.prev || 0) : ''}</summary>
-    ${r.mode === 'staff' ? `<div class="row" style="margin-top:6px"><button onclick="byOwnerAll(${i})">この担当者の取引先を、まとめて変更</button>${P.name === '（担当者なし）' ? `<button onclick="byAddrAssign(${i})">📍 住所で担当者を割り当てる</button>` : ''}</div>` : ''}
-    <table style="border-collapse:collapse;width:100%;font-size:14px;margin-top:6px"><tbody>${P.items.map((it, j) => `<tr><td>${esc(it.name)}${it.fixed ? ' <span class="mute">（担当を変更済）</span>' : it.auto ? ' <span class="mute">（自動）</span>' : ''}</td><td class="n">${fy(it.total)}${r.yoy ? '<br>' + yoyTxt(it.total, it.prev || 0) : ''}</td><td style="width:1%;white-space:nowrap">${r.mode === 'staff' ? `<button onclick="byOwner(${i},${j})">担当を変更</button>` : ''}</td></tr>`).join('')}</tbody></table></details>`; }).join('');
+    ${r.mode === 'staff' ? `<div class="row" style="margin-top:6px"><button onclick="byOwnerAll(${i})">この担当者の取引先を、まとめて変更</button><button onclick="byChkAll(${i})">全部チェック</button></div>` : ''}
+    <table style="border-collapse:collapse;width:100%;font-size:14px;margin-top:6px"><tbody>${P.items.map((it, j) => `<tr><td><label style="display:flex;align-items:center;gap:6px;margin:0"><input type="checkbox" style="width:auto;margin:0;flex:none" ${(view.bchk || {})[it.name] ? 'checked' : ''} onchange="byChk(this,${i},${j})"><span>${esc(it.name)}${it.fixed ? ' <span class="mute">（担当を変更済）</span>' : it.auto ? ' <span class="mute">（自動）</span>' : ''}</span></label></td><td class="n">${fy(it.total)}${r.yoy ? '<br>' + yoyTxt(it.total, it.prev || 0) : ''}</td><td style="width:1%;white-space:nowrap">${r.mode === 'staff' ? `<button onclick="byOwner(${i},${j})">担当を変更</button>` : ''}</td></tr>`).join('')}</tbody></table></details>`; }).join('');
   return cols + `<div class="card"><div class="row"><b style="font-size:16px" class="sp">${any ? '選んだ分の合計' : '全体の合計'}</b><b class="n">${fy(tot)}円</b></div>${r.yoy ? `<div style="text-align:right">${yoyTxt(tot, ptot)}</div><div class="mute" style="text-align:right">${(view.bm || []).length ? '比べている月：' + (view.bm || []).map(m => (Number(m.slice(0, 4)) - 1) + '年' + Number(m.slice(5)) + '月').join('・') : '前期の期間：' + esc(r.yoy.from) + '〜' + esc(r.yoy.to)}</div>` : ''}${r.yoyNeed ? '<div class="mute" style="color:#b42318">前期と比べるには、期間（いつからいつまで）を指定してください。</div>' : ''}
-    <div class="mute" style="margin:4px 0 8px">${r.taxMode ? '税抜の金額です。伝票番号で重複を除いて集計しています。' : '選んだ金額の列を、そのまま合計しています。'}担当者を押すと、園ごとの内訳が出ます。</div><div class="row" style="margin-bottom:8px"><button onclick="byPrint()">🖨 A4で印刷する</button></div>${pick}${r.mode === 'staff' ? '<div class="mute" style="margin:0 0 8px">担当者は、伝票ごとではなく「園ごと」に決めています。「担当を変更」で決めた担当者を優先し、決めていない園は、その園の伝票でいちばん多い自社担当者名を使います。どちらもない園は「（担当者なし）」に入ります。</div>' : ''}${body}
+    <div class="mute" style="margin:4px 0 8px">${r.taxMode ? '税抜の金額です。伝票番号で重複を除いて集計しています。' : '選んだ金額の列を、そのまま合計しています。'}担当者を押すと、園ごとの内訳が出ます。</div><div class="row" style="margin-bottom:8px"><button onclick="byPrint()">🖨 A4で印刷する</button></div>${pick}${r.mode === 'staff' ? '<div class="mute" style="margin:0 0 8px">担当者は、伝票ごとではなく「園ごと」に決めています。「担当を変更」で決めた担当者を優先し、決めていない園は、その園の伝票でいちばん多い自社担当者名を使います。どちらもない園は「（担当者なし）」に入ります。</div>' : ''}${body}${byChkBar()}
     ${r.skipped ? `<div class="mute" style="margin-top:6px">※見出しの形式が大きく違う ${r.skipped}件のデータは、集計に入っていません。</div>` : ''}</div>`;
 }
 V.latepay = () => {
