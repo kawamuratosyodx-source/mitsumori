@@ -1,4 +1,4 @@
-// 業務管理 河村図書教材社  v2.15.2  (2026-12-10)
+// 業務管理 河村図書教材社  v3.0.0  (2026-12-11)
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const yen = n => Number(n || 0).toLocaleString('ja-JP');
@@ -51,11 +51,11 @@ function showLogin(){
   try { $('#lgn').value = localStorage.getItem('lgn') || ''; } catch (e) {}
 }
 let DB = {customers:[],projects:[],quotes:[],lines:[],requests:[],vendors:[],memos:[]};
-const HASHV = {menu: 1, memos: 1, home: 1, sales: 1, report: 1, customers: 1, vendors: 1, salesimport: 1, company: 1, salestax: 1, logs: 1, storage: 1, deposit: 1, backup: 1};
+const HASHV = {menu: 1, memos: 1, home: 1, sales: 1, report: 1, customers: 1, vendors: 1, salesimport: 1, company: 1, salestax: 1, salesby: 1, latepay: 1, logs: 1, storage: 1, deposit: 1, backup: 1};
 let view = {n: HASHV[location.hash.slice(1)] ? location.hash.slice(1) : 'menu'};
 const TABS = [['menu', '🏠 メニュー'], ['memos', '📝 メモ帳'], ['home', '📄 見積管理'], ['sales', '💴 売上データ検索'], ['deposit', '💳 入金照合']];
 let backView = null;
-function tabOf(n){ if (n === 'form' && backView && backView.n && backView.n !== 'form') n = backView.n; return (n === 'memos' || n === 'quick') ? 'memos' : n === 'deposit' ? 'deposit' : (n === 'sales' || n === 'salestax') ? 'sales' : (n === 'menu' || n === 'customers' || n === 'vendors' || n === 'salesimport' || n === 'company' || n === 'logs' || n === 'storage' || n === 'backup') ? '' : 'home'; }
+function tabOf(n){ if (n === 'form' && backView && backView.n && backView.n !== 'form') n = backView.n; return (n === 'memos' || n === 'quick') ? 'memos' : n === 'deposit' ? 'deposit' : (n === 'sales' || n === 'salestax' || n === 'salesby' || n === 'latepay') ? 'sales' : (n === 'menu' || n === 'customers' || n === 'vendors' || n === 'salesimport' || n === 'company' || n === 'logs' || n === 'storage' || n === 'backup') ? '' : 'home'; }
 function tbHtml(){
   const cur = view.n === 'menu' ? 'menu' : tabOf(view.n);
   const me = DB && DB.me ? DB.me : null;
@@ -73,6 +73,8 @@ const V = {};
 // ----- 改正点のお知らせ(新しい版になって最初に開いたとき、ポップアップで表示) -----
 // 版を上げるたびに、いちばん上に1件足す(v: 版、d: 日付、t: 見出し、i: 変更点)
 const NEWS = [
+  {v: '3.0.0', d: '2026/12/11', t: 'バージョン3.0.0：売上の集計と担当者メモ', i: ['売上データに「👤 担当者別・商品別の売上」を追加（担当者別・商品別・取引先別、期間の指定、選んだ分だけ表示、前年の同じ期間との比較）', '担当者が違っているときは、取引先ごと・担当者ごとにアプリ上で直せます（元のCSVは変わりません）', '「⏰ 入金が遅れていそうな取引先」を追加（売上データとスマイルの入金実績の突き合わせ）', 'メモに「担当者」を追加。メモ帳の「🔍 絞り込み」で担当者ごとに見られます（担当者の一覧は「会社情報」で登録）', '画面上部の版の表示が古いままになっていた不具合を直しました']},
+  {v: '2.16.0', d: '2026/12/11', t: '担当者別・商品別の売上集計', i: ['売上データの画面に「👤 担当者別・商品別の売上」を追加。担当者別（その中で取引先別）、商品別、取引先別の集計ができます', '期間を指定できます。表示したい担当者・商品だけを選んで、その分だけ表示・合計することもできます', '担当者が違っているときは、取引先ごと、または担当者ごとにまとめて、アプリ上で直せます（元のCSVは書き換えません。直した内容は次回以降の集計にも使われます）']},
   {v: '2.15.2', d: '2026/12/10', t: '売上データ検索「すべて」の修正', i: ['「すべて（月をまたいで検索）」で、最新の月しか出ないことがありました。月によって列の順番や数が違っても、列の名前で突き合わせて、すべての月を検索できるようにしました', '税率別の売上高も、同じく全部の月が対象になります']},
   {v: '2.15.1', d: '2026/12/10', t: '改正点のお知らせ', i: ['新しい版になって最初に開いたときに、この画面で変更点をお知らせします。画面上部の「v2.x.x」を押すと、いつでも見られます']},
   {v: '2.15.0', d: '2026/12/10', t: 'ノートを撮って登録／メモ一覧の印刷', i: ['📷「ノートを撮って登録」を追加（メニューの一番上と、メモ帳の画面）。ノートのページを撮影するだけで、写真つきのメモが登録されます。文字入力は要りません', '🖨 メモ帳の「一覧を印刷（A4）」を追加。未完了のメモを、大きな文字で古い順に印刷します（各メモの横に、手書きで済を付ける欄つき）']},
@@ -103,7 +105,7 @@ function closeNews(){ try { localStorage.setItem('seenver', APPVER); } catch (e)
 // ----- 新しい版への自動切り替え -----
 // iPad・iPhoneのホーム画面から開いたアプリは、閉じずに置いておくと、古い画面のまま残る。
 // 開き直したとき・「更新」を押したときに、サーバーの版と比べて、違えば新しい画面を読み込み直す
-const APPVER = '2.15.2';
+const APPVER = '3.0.0';
 async function checkVer(){
   try {
     const r = await fetch('/version.json?t=' + Date.now(), {cache: 'no-store'}); const j = await r.json();
@@ -323,8 +325,17 @@ V.company = () => {
   <div class="mute" style="margin:4px 0">メモの「種別」に出る選択肢です。1行に1つ入力してください。だれでも変更できます。すでに使われている種別を消しても、そのメモの表示は変わりません。</div>
   <textarea id="mk_list" rows="9">${esc(memoKinds().join('\n'))}</textarea>
   <div class="row" style="margin-top:10px"><button class="pri" onclick="saveMemoKinds()">種別を保存</button></div></div>
+  <div class="card"><b>👥 メモの担当者</b>
+  <div class="mute" style="margin:4px 0">メモの「担当者」に出る選択肢です。1行に1人ずつ入力してください。だれでも変更できます。メモ帳の「🔍 絞り込み」で、担当者ごとのメモだけを表示できます。</div>
+  <textarea id="ms_list" rows="6">${esc((DB.memoStaff || []).join('\n'))}</textarea>
+  <div class="row" style="margin-top:10px"><button class="pri" onclick="saveMemoStaff()">担当者を保存</button></div></div>
   ${adm ? pwCard() : ''}`;
 };
+async function saveMemoStaff(){
+  const list = $('#ms_list').value.split('\n').map(x => x.trim()).filter(Boolean);
+  DB.memoStaff = await run('saveMemoStaff', list);
+  alert('保存しました。メモの担当者に反映されました。'); render();
+}
 async function saveMemoKinds(){
   const list = $('#mk_list').value.split('\n').map(x => x.trim()).filter(Boolean);
   if (!list.length) return alert('種別を1つ以上入力してください');
@@ -373,7 +384,105 @@ V.salestax = () => {
     <select onchange="go('salestax',{b:this.value})">${bs.length > 1 ? `<option value="*"${view.b === '*' ? ' selected' : ''}>★ すべて（月ごとに集計）</option>` : ''}${bs.map(b => `<option value="${b.id}"${b.id === view.b ? ' selected' : ''}>${esc(b.name)}（${b.count}行）</option>`).join('')}</select></div>
   <div id="taxres">${taxHtml()}</div>`;
 };
-async function loadSales3(){ SALES.batches = await run('salesBatches'); if (view.n === 'salestax') render(); }
+V.salesby = () => {
+  if (!SALES.batches) { loadSales3(); return '<div class="card">読み込み中...</div>'; }
+  const bs = SALES.batches;
+  if (view.b == null || (view.b !== '*' && !bs.find(b => b.id === view.b))) view.b = bs.length ? bs[0].id : '';
+  if (!bs.length) return `<div class="bar"><button onclick="go('sales')">← 売上データ検索</button></div><div class="card"><p class="mute" style="margin:0">まだ売上データがありません。</p></div>`;
+  if (view.byFor !== view.b) { view.by = null; view.byFor = view.b; view.bp = view.bc = view.ba = ''; view.bmode = view.bmode || 'staff'; view.bsel = {}; view.bopen = {}; loadBy(); }
+  return `<div class="bar"><button onclick="go('sales',{b:view.b})">← 売上データ検索</button></div>
+  <h2><span>👤 担当者別・商品別の売上</span></h2>
+  <div class="card"><label style="margin-top:0">集計の種類</label>
+    <select onchange="byPick('bmode',this.value)"><option value="staff"${(view.bmode || 'staff') === 'staff' ? ' selected' : ''}>担当者別（その中で取引先別）</option><option value="item"${view.bmode === 'item' ? ' selected' : ''}>商品別（その中で取引先別）</option><option value="cust"${view.bmode === 'cust' ? ' selected' : ''}>取引先別（その中で商品別）</option></select>
+    <label>集計するデータ</label>
+    <select onchange="go('salesby',{b:this.value})">${bs.length > 1 ? `<option value="*"${view.b === '*' ? ' selected' : ''}>★ すべて（月をまたいで集計）</option>` : ''}${bs.map(b => `<option value="${b.id}"${b.id === view.b ? ' selected' : ''}>${esc(b.name)}（${b.count}行）</option>`).join('')}</select>
+    <div class="row" style="margin-top:8px"><div class="sp"><label style="margin-top:0">期間（空なら全部）</label><input type="date" id="byf" value="${esc((view.bfrom || '').replace(/\//g, '-'))}"></div><div class="sp"><label style="margin-top:0">〜</label><input type="date" id="byt" value="${esc((view.bto || '').replace(/\//g, '-'))}"></div></div>
+    <label style="display:block;margin-top:8px"><input type="checkbox" id="byy"${view.byy ? ' checked' : ''}> 前年の同じ期間と比べる（期間の指定が必要です）</label>
+    <div class="row" style="margin-top:8px"><button onclick="byGo()">集計する</button></div></div>
+  <div id="byres">${byHtml()}</div>`;
+};
+async function loadBy(){
+  const id = view.b; if (!id) return;
+  const r = await run('salesBy', id, {mode: view.bmode || 'staff', p: view.bp, c: view.bc, a: view.ba, from: view.bfrom, to: view.bto, yoy: !!view.byy});
+  if (view.b !== id) return;
+  view.by = r; const e = $('#byres'); if (e) e.innerHTML = byHtml();
+}
+function byTog(i){ const n = view.by.people[i].name; view.bsel = view.bsel || {}; if (view.bsel[n]) delete view.bsel[n]; else view.bsel[n] = 1; const e = $('#byres'); if (e) e.innerHTML = byHtml(); }
+function byClear(){ view.bsel = {}; const e = $('#byres'); if (e) e.innerHTML = byHtml(); }
+function byGo(){ view.byy = !!($('#byy') && $('#byy').checked); view.bfrom = ($('#byf').value || '').replace(/-/g, '/'); view.bto = ($('#byt').value || '').replace(/-/g, '/'); view.by = null; const e = $('#byres'); if (e) e.innerHTML = byHtml(); loadBy(); }
+function byPick(k, v){ view.bsel = {}; if (k === 'bmode') view.bp = view.bc = view.ba = ''; view[k] = v; view.by = null; view.bopen = {}; const e = $('#byres'); if (e) e.innerHTML = byHtml(); loadBy(); }
+async function byOwnerAll(i){
+  const P = view.by.people[i], names = (view.by.owners || []).join('、');
+  const v = prompt('「' + P.name + '」の取引先 ' + P.items.length + '件を、まとめて別の担当者に変更します。\n新しい担当者名を入力してください。' + (names ? '\n（これまでの担当者：' + names + '）' : ''), '');
+  if (v === null || !v.trim()) return;
+  if (!confirm(P.items.length + '件の取引先の担当者を「' + v.trim() + '」に変更します。よろしいですか？\n（あとで1件ずつ直すことも、元に戻すこともできます）')) return;
+  await run('saveSalesOwnerBulk', P.items.map(it => it.name), v.trim());
+  view.by = null; const e = $('#byres'); if (e) e.innerHTML = byHtml(); loadBy();
+}
+async function byOwner(i, j){
+  const P = view.by.people[i], it = P.items[j];
+  const names = (view.by.owners || []).join('、');
+  const v = prompt('「' + it.name + '」の担当者を入力してください。\n空にして OK を押すと、元のCSVの担当者（' + (it.fixed ? it.orig : P.name) + '）に戻ります。' + (names ? '\n（これまでの担当者：' + names + '）' : ''), it.fixed ? P.name : '');
+  if (v === null) return;
+  await run('saveSalesOwner', it.name, v.trim());
+  view.by = null; const e = $('#byres'); if (e) e.innerHTML = byHtml(); loadBy();
+}
+function yoyTxt(cur, prev){
+  const d = cur - prev, sign = d > 0 ? '+' : d < 0 ? '-' : '±';
+  const pct = prev ? (' ' + sign + Math.abs(Math.round(d / prev * 1000) / 10) + '%') : (cur ? ' 前年なし' : '');
+  const col = d > 0 ? '#047857' : d < 0 ? '#b42318' : '#555';
+  return `<span style="color:${col};font-size:12px">前年 ${fy(prev)}　${sign}${fy(Math.abs(d))}${pct}</span>`;
+}
+function byHtml(){
+  const r = view.by;
+  if (!r) return '<p class="mute">集計中...</p>';
+  const withTaxOk = r.mode === 'staff';
+  const sel = (k, cur, withTax) => `<select onchange="byPick('${k}',this.value)">${withTax ? `<option value="tax"${cur === 'tax' ? ' selected' : ''}>税抜売上高（税率別の本体価格の合計）</option>` : ''}${(r.heads || []).map(h => `<option value="${esc(h)}"${h === cur ? ' selected' : ''}>${esc(h)}</option>`).join('')}</select>`;
+  const cols = `<div class="card"><b>集計に使う列</b><div class="mute" style="margin:4px 0">自動で選んでいます。違うときは変えてください。</div>
+    <label style="margin-top:6px">${r.mode === 'item' ? '商品（大きい区分）' : r.mode === 'cust' ? '取引先（大きい区分）' : '担当者（大きい区分）'}</label>${sel('bp', r.sel.p)}<label>${r.mode === 'cust' ? '商品（内訳）' : '取引先（内訳）'}</label>${sel('bc', r.sel.c)}<label>金額</label>${sel('ba', r.sel.a, withTaxOk && (r.taxMode || (r.heads || []).some(h => /本体価格合計$/.test(h))))}</div>`;
+  if (r.need && r.need.length) return cols + `<div class="card"><b>集計できません</b><div class="mute" style="margin-top:6px">このデータから、次の列を自動で見つけられませんでした：${esc(r.need.join('、'))}。上の「集計に使う列」で選んでください。</div></div>`;
+  if (!r.people.length) return cols + '<p class="mute">集計できるデータがありません</p>';
+  const sl = view.bsel || {}, any = Object.keys(sl).length > 0;
+  const shown = r.people.map((P, i) => ({P: P, i: i})).filter(x => !any || sl[x.P.name]);
+  const ptot = shown.reduce((a, x) => a + (x.P.prev || 0), 0), tot = shown.reduce((a, x) => a + x.P.total, 0), cnt = shown.reduce((a, x) => a + x.P.n, 0);
+  const what = r.mode === 'item' ? '商品' : r.mode === 'cust' ? '取引先' : '担当者';
+  const pick = `<details${any ? ' open' : ''} style="margin-bottom:8px"><summary style="cursor:pointer">🔍 表示する${what}を選ぶ${any ? '（' + Object.keys(sl).length + '件選択中）' : '（いまは全部）'}</summary>
+    <div class="row" style="margin:6px 0"><button onclick="byClear()">全部表示に戻す</button></div>
+    <div style="max-height:220px;overflow:auto;font-size:14px">${r.people.map((P, i) => `<label style="display:block;margin:2px 0"><input type="checkbox" ${sl[P.name] ? 'checked' : ''} onchange="byTog(${i})"> ${esc(P.name)}</label>`).join('')}</div></details>`;
+  const body = shown.map(x => { const P = x.P, i = x.i; return `<details${view.bopen && view.bopen[i] ? ' open' : ''} ontoggle="view.bopen[${i}]=this.open" style="border-top:1px solid #ddd;padding:6px 0"><summary style="cursor:pointer;font-size:15px"><b>${esc(P.name)}</b>　<span class="n" style="float:right">${fy(P.total)}円</span>${r.yoy ? '<br>' + yoyTxt(P.total, P.prev || 0) : ''}</summary>
+    ${r.mode === 'staff' ? `<div style="margin-top:6px"><button onclick="byOwnerAll(${i})">この担当者の取引先を、まとめて変更</button></div>` : ''}
+    <table style="border-collapse:collapse;width:100%;font-size:14px;margin-top:6px"><tbody>${P.items.map((it, j) => `<tr><td>${esc(it.name)}${it.fixed ? ' <span class="mute">（担当を変更済）</span>' : ''}</td><td class="n">${fy(it.total)}${r.yoy ? '<br>' + yoyTxt(it.total, it.prev || 0) : ''}</td><td style="width:1%;white-space:nowrap">${r.mode === 'staff' ? `<button onclick="byOwner(${i},${j})">担当を変更</button>` : ''}</td></tr>`).join('')}</tbody></table></details>`; }).join('');
+  return cols + `<div class="card"><div class="row"><b style="font-size:16px" class="sp">${any ? '選んだ分の合計' : '全体の合計'}</b><b class="n">${fy(tot)}円</b></div>${r.yoy ? `<div style="text-align:right">${yoyTxt(tot, ptot)}</div><div class="mute" style="text-align:right">前年の期間：${esc(r.yoy.from)}〜${esc(r.yoy.to)}</div>` : ''}${r.yoyNeed ? '<div class="mute" style="color:#b42318">前年と比べるには、期間（いつからいつまで）を指定してください。</div>' : ''}
+    <div class="mute" style="margin:4px 0 8px">${r.taxMode ? '税抜の金額です。伝票番号で重複を除いて集計しています。' : '選んだ金額の列を、そのまま合計しています。'}区分を押すと、内訳が出ます。</div>${pick}${body}
+    ${r.skipped ? `<div class="mute" style="margin-top:6px">※見出しの形式が大きく違う ${r.skipped}件のデータは、集計に入っていません。</div>` : ''}</div>`;
+}
+V.latepay = () => {
+  if (view.lpFor !== 1) { view.lpFor = 1; view.lp = null; view.lpDays = view.lpDays || 30; loadLate(); }
+  return `<div class="bar"><button onclick="go('sales')">← 売上データ検索</button></div>
+  <h2><span>⏰ 入金が遅れていそうな取引先</span></h2>
+  <div class="card"><div class="mute">売上データと、スマイルの入金実績（入金照合で取り込んだもの）を、取引先ごとに突き合わせます。</div>
+    <label>売上から何日たっても入金がないものを出すか</label>
+    <div class="row"><input type="number" id="lpd" value="${esc(view.lpDays || 30)}" min="0" max="365" style="width:90px"><span>日</span><button onclick="lateGo()">一覧を出す</button></div></div>
+  <div id="lpres">${lateHtml()}</div>`;
+};
+async function loadLate(){
+  const r = await run('salesLate', {days: view.lpDays});
+  if (view.n !== 'latepay') return;
+  view.lp = r; const e = $('#lpres'); if (e) e.innerHTML = lateHtml();
+}
+function lateGo(){ view.lpDays = Number($('#lpd').value) || 30; view.lp = null; const e = $('#lpres'); if (e) e.innerHTML = lateHtml(); loadLate(); }
+function lateHtml(){
+  const r = view.lp;
+  if (!r) return '<p class="mute">集計中...</p>';
+  if (r.need && r.need.length) return `<div class="card"><b>一覧を出せません</b><div class="mute" style="margin-top:6px">次のものが必要です：${esc(r.need.join('、'))}</div></div>`;
+  const rows = r.rows.map(x => `<tr><td>${esc(x.name)}</td><td class="n"><b>${fy(x.gap)}</b></td><td class="n">${fy(x.sales)}</td><td class="n">${fy(x.paid)}</td><td>${esc(x.lastSale || '')}</td><td>${esc(x.lastPaid || 'なし')}</td></tr>`).join('');
+  return `<div class="card"><div class="row"><b class="sp">${yen(r.count)}社</b><b class="n">${fy(r.total)}円</b></div>
+    <div class="mute" style="margin:4px 0 8px">入金データのある期間（${esc(r.from)}〜${esc(r.to)}）のうち、${esc(r.upto)}までの売上（税込）と、同じ期間の入金額を比べています。売上が入金より多い取引先を、差額の大きい順に並べています。</div>
+    ${r.rows.length ? `<div style="overflow:auto"><table style="border-collapse:collapse;width:100%;font-size:13px"><thead><tr><th style="text-align:left">取引先</th><th>差額</th><th>売上（税込）</th><th>入金</th><th>最後の売上</th><th>最後の入金</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="mute">入金が遅れている取引先は見つかりませんでした</p>'}
+    ${r.count > r.rows.length ? `<div class="mute">${r.count}社のうち、上位${r.rows.length}社を表示しています。</div>` : ''}
+    <div class="mute" style="margin-top:8px">・${r.byCode ? '得意先コード' : '取引先の名前'}で突き合わせています。名前の書き方が売上と入金で違うと、入金なしとして出ることがあります。<br>・入金データの期間より前の売り掛け（繰越）は入っていません。<br>・あくまで目安です。請求の締め日や、相殺・手数料の扱いで差が出ることがあります。${r.skipped ? `<br>・見出しの形式が大きく違う ${r.skipped}件のデータは入っていません。` : ''}</div></div>`;
+}
+async function loadSales3(){ SALES.batches = await run('salesBatches'); if (view.n === 'salestax' || view.n === 'salesby') render(); }
 async function loadTax(){
   const id = view.b; if (!id) return;
   const r = await run('salesTax', id);
@@ -416,7 +525,7 @@ V.sales = () => {
   ${bs.length ? `<div class="card"><label style="margin-top:0">検索するデータ</label>
     <div class="row"><select id="sb" style="flex:1" onchange="SALES.res=null;go('sales',{b:this.value})">${bs.length > 1 ? `<option value="*"${view.b === '*' ? ' selected' : ''}>★ すべて（月をまたいで検索）</option>` : ''}${bs.map(b => `<option value="${b.id}"${b.id === view.b ? ' selected' : ''}>${esc(b.name)}（${b.count}件・${esc(b.created)}）</option>`).join('')}</select>
     </div>
-    <div style="margin-top:8px"><button onclick="go('salestax',{b:view.b})">📊 税率別の売上高を見る</button></div>
+    <div class="row" style="margin-top:8px"><button onclick="go('salestax',{b:view.b})">📊 税率別の売上高を見る</button><button onclick="go('salesby',{b:view.b})">👤 担当者別・商品別の売上</button><button onclick="go('latepay')">⏰ 入金が遅れていそうな取引先</button></div>
     <label>検索（空白で区切ると、すべてを含む行だけ表示）</label>
     <input id="sq" value="${esc(view.sq || '')}" placeholder="得意先名・商品名・金額など" oninput="salesQ()">
     <div class="g" style="grid-template-columns:1fr 1fr;margin-top:6px">
@@ -1076,7 +1185,7 @@ function editVendor(id){
 
 // ---------- メモ帳 ----------
 // メモ一覧の絞り込み・並べ方(この端末で覚えておく)
-const MOPT = (() => { let o = {}; try { o = JSON.parse(localStorage.getItem('memoopt') || '{}') || {}; } catch (e) {} return {ms: o.ms || '', so: o.so || 'new', kd: o.kd || '', sl: o.sl || '', ar: o.ar || '', fp: !!o.fp, od: o.od || ''}; })();
+const MOPT = (() => { let o = {}; try { o = JSON.parse(localStorage.getItem('memoopt') || '{}') || {}; } catch (e) {} return {ms: o.ms || '', so: o.so || 'new', kd: o.kd || '', sl: o.sl || '', ar: o.ar || '', fp: !!o.fp, od: o.od || '', as: o.as || ''}; })();
 function memoOpt(k, v){ MOPT[k] = v; try { localStorage.setItem('memoopt', JSON.stringify(MOPT)); } catch (e) {} $('#mlist').innerHTML = memoListHtml(); memoFilterBtn(); }
 const memoOpen = m => m.status !== '完了';
 V.memos = () => {
@@ -1084,7 +1193,7 @@ V.memos = () => {
   const fo = [['', 'すべて（' + DB.memos.length + '）'], ['open', '未完了（' + cnt(memoOpen) + '）'], ['完了', '完了（' + cnt(m => !memoOpen(m)) + '）'], ['未対応', '　未対応（' + cnt(m => m.status === '未対応') + '）'], ['対応中', '　対応中（' + cnt(m => m.status === '対応中') + '）']];
   const so = [['new', '新しい順'], ['kind', '種別順'], ['area', '背景色順（黄→水色→白）'], ['slip', '伝票入力が未を先に'], ['ord', 'メーカー注文が未を先に'], ['open', '未完了を先に'], ['done', '完了を先に']];
   const kl = memoKindsAll(), kopt = [['', 'すべての種別']].concat(kl.map(k => [k, k + '（' + cnt(m => m.kind === k) + '）']));
-  const sels = [['ms','状態',fo],['kd','種別',kopt],['ar','背景色',[['', 'すべて'], ['0', '黄（豊川市・新城市）'], ['1', '水色（豊橋市・田原市）'], ['2', '白（その他）']]],['sl','伝票入力',[['', 'すべて'], ['no', '未'], ['yes', '済']]],['od','メーカー注文',[['', 'すべて'], ['no', '未'], ['yes', '済']]]];
+  const sels = [['ms','状態',fo],['kd','種別',kopt],['ar','背景色',[['', 'すべて'], ['0', '黄（豊川市・新城市）'], ['1', '水色（豊橋市・田原市）'], ['2', '白（その他）']]],['sl','伝票入力',[['', 'すべて'], ['no', '未'], ['yes', '済']]],['od','メーカー注文',[['', 'すべて'], ['no', '未'], ['yes', '済']]],['as','担当者',[['', 'すべて'], ['-', '担当者なし（' + cnt(m => !m.assignee && memoOpen(m)) + '）']].concat(memoStaffAll().map(n => [n, n + '（未完了 ' + cnt(m => m.assignee === n && memoOpen(m)) + '）']))]];
   const panel = `<div class="card" id="mfp" style="display:${MOPT.fp ? 'block' : 'none'};margin-top:0"><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${sels.map(x => `<div><label style="margin-top:0">${x[1]}</label><select style="width:100%" onchange="memoOpt('${x[0]}',this.value)">${x[2].map(o => `<option value="${esc(o[0])}" ${MOPT[x[0]] === o[0] ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select></div>`).join('')}</div><div class="row" style="margin-top:8px"><button onclick="memoFilterClear()">絞り込みを全部解除</button></div></div>`;
   return `<div class="bar"><button onclick="go('menu')">← メニュー</button><span class="sp"></span><button class="pri" onclick="editMemo()">＋メモ</button></div>
   <div class="bar"><input placeholder="メモを検索（内容・顧客・相手先）" value="${esc(view.mq || '')}" oninput="view.mq=this.value;$('#mlist').innerHTML=memoListHtml()"></div>
@@ -1094,7 +1203,7 @@ V.memos = () => {
   <div class="bar"><button style="flex:1" onclick="go('quick')">📷 ノートを撮って登録</button><button style="flex:1" onclick="memoListPrint()">🖨 一覧を印刷（A4）</button></div>
   <div id="mlist">${memoListHtml()}</div>`;
 };
-const MFKEYS = ['ms', 'kd', 'ar', 'sl', 'od'];
+const MFKEYS = ['ms', 'kd', 'ar', 'sl', 'od', 'as'];
 function memoFilterLabel(){ const n = MFKEYS.filter(k => MOPT[k]).length; return '🔍 絞り込み' + (n ? '（' + n + '）' : ''); }
 function memoFilterBtn(){ const b = $('#mfb'); if (!b) return; const n = MFKEYS.filter(k => MOPT[k]).length; b.textContent = memoFilterLabel(); b.className = n ? 'pri' : ''; const o = $('#mopen'); if (o) o.className = MOPT.ms === 'open' ? 'pri' : ''; }
 function memoOpenOnly(){ MOPT.ms = MOPT.ms === 'open' ? '' : 'open'; try { localStorage.setItem('memoopt', JSON.stringify(MOPT)); } catch (e) {} render(); }
@@ -1109,6 +1218,7 @@ function stampHtml(o){
   return parts.join('　／　');
 }
 // 設定の種別 + すでにメモで使われている種別(設定から消したものも含む)
+function memoStaffAll(){ const k = memoStaff(); (DB.memos || []).forEach(m => { if (m.assignee && !k.includes(m.assignee)) k.push(m.assignee); }); return k; }
 function memoKindsAll(){
   const k = memoKinds();
   DB.memos.forEach(m => { if (m.kind && !k.includes(m.kind)) k.push(m.kind); });
@@ -1152,7 +1262,7 @@ function memoListPrintHtml(){
   const list = memoFiltered(true).slice().sort((a, b) => memoDay(a).localeCompare(memoDay(b)) || String(a.created).localeCompare(String(b.created)));   // 古いものから
   const co = (DB.company && DB.company.name) || '', now = new Date();
   const stamp = now.getFullYear() + '/' + (now.getMonth() + 1) + '/' + now.getDate();
-  const cond = [MOPT.ms === 'open' || !MOPT.ms ? '未完了' : MOPT.ms, MOPT.kd && ('種別: ' + MOPT.kd), MOPT.ar && ['黄', '水色', '白'][MOPT.ar] + 'の地域', MOPT.sl && '伝票入力: ' + (MOPT.sl === 'yes' ? '済' : '未'), MOPT.od && 'メーカー注文: ' + (MOPT.od === 'yes' ? '済' : '未'), view.mq && '検索: ' + view.mq].filter(Boolean).join(' / ');
+  const cond = [MOPT.ms === 'open' || !MOPT.ms ? '未完了' : MOPT.ms, MOPT.kd && ('種別: ' + MOPT.kd), MOPT.ar && ['黄', '水色', '白'][MOPT.ar] + 'の地域', MOPT.sl && '伝票入力: ' + (MOPT.sl === 'yes' ? '済' : '未'), MOPT.od && 'メーカー注文: ' + (MOPT.od === 'yes' ? '済' : '未'), MOPT.as && '担当者: ' + (MOPT.as === '-' ? 'なし' : MOPT.as), view.mq && '検索: ' + view.mq].filter(Boolean).join(' / ');
   const css = `@page{size:A4 portrait;margin:12mm}*{box-sizing:border-box}body{font-family:"Hiragino Sans","Yu Gothic","Meiryo",sans-serif;color:#111;margin:0;font-size:13pt;line-height:1.55}
     .hd{display:flex;justify-content:space-between;align-items:baseline;border-bottom:2px solid #333;padding-bottom:4px;margin-bottom:8px}.hd h1{font-size:18pt;margin:0}.hd span{font-size:10pt;color:#444}
     .memo{border:1pt solid #444;border-radius:4px;padding:6px 10px;margin-bottom:8px;break-inside:avoid;display:flex;gap:10px}.memo .main{flex:1}
@@ -1178,6 +1288,7 @@ function memoFiltered(openDefault){
     if (MOPT.ar && String(memoArea(m)) !== MOPT.ar) return false;
     if (MOPT.sl && (NOSLIP(m.kind) || (m.slipDone === '済') !== (MOPT.sl === 'yes'))) return false;   // 集金は対象外
     if (MOPT.od && (NOSLIP(m.kind) || (m.ordered === '済') !== (MOPT.od === 'yes'))) return false;
+    if (MOPT.as && (MOPT.as === '-' ? !!m.assignee : m.assignee !== MOPT.as)) return false;
     if (ms === 'open' ? !memoOpen(m) : ms && m.status !== ms) return false;
     const c = cust(m.customerId);
     const t = [m.body, m.who, m.kind, c.name, c.code].join(' ').toLowerCase();
@@ -1201,7 +1312,7 @@ function memoListHtml(){
     const bg = ['#fff7b0', '#d9eefc', ''][memoArea(m)];
     return `<div class="card click" style="${bg ? 'background:' + bg : ''}" onclick="editMemo('${m.id}')"><div class="row"><b class="sp" style="font-size:16px">${esc(c.name || m.who || '(顧客なし)')}</b><span class="badge" style="background:#fff;border:1px solid #9ca3af;color:#333">${esc(m.kind)}</span>${m.projectId ? '<span class="badge" style="background:#fff;border:1px solid #9ca3af;color:#333">案件あり</span>' : ''}<span class="badge" style="background:${col[m.status] || '#eee'};color:#333">${esc(m.status)}</span></div>
     <div style="font-weight:600;margin-top:2px">${esc(lines[0].slice(0, 60) || '(無題)')}</div>${c.name && m.who ? `<div class="mute">${esc(m.who)}</div>` : ''}
-    <div class="mute">📅 ${esc(memoDay(m))}${NOSLIP(m.kind) ? '' : `　<span class="badge" style="background:${m.slipDone === '済' ? '#e6f4ea' : '#fde8e8'};color:#333">伝票入力 ${m.slipDone === '済' ? '済' : '未'}</span> <span class="badge" style="background:${m.ordered === '済' ? '#e6f4ea' : '#fde8e8'};color:#333">メーカー注文 ${m.ordered === '済' ? '済' : '未'}</span>`}</div>
+    <div class="mute">📅 ${esc(memoDay(m))}${m.assignee ? `　<span class="badge" style="background:#fff;border:1px solid #1d4ed8;color:#1d4ed8">担当 ${esc(m.assignee)}</span>` : ''}${NOSLIP(m.kind) ? '' : `　<span class="badge" style="background:${m.slipDone === '済' ? '#e6f4ea' : '#fde8e8'};color:#333">伝票入力 ${m.slipDone === '済' ? '済' : '未'}</span> <span class="badge" style="background:${m.ordered === '済' ? '#e6f4ea' : '#fde8e8'};color:#333">メーカー注文 ${m.ordered === '済' ? '済' : '未'}</span>`}</div>
     <div class="mute">${esc(stampHtml(m))}</div>
     ${m.photos ? `<div class="thumbs">${memoThumbs(m)}</div>` : ''}
     ${lines.length > 1 ? `<div style="white-space:pre-wrap;margin-top:4px;max-height:4.5em;overflow:hidden">${esc(lines.slice(1).join('\n'))}</div>` : ''}
@@ -1227,7 +1338,7 @@ function memoPrintHtml(m){
     .body{white-space:pre-wrap;word-break:break-word;border:.5pt solid #777;padding:10px 12px;min-height:120mm;font-size:11.5pt}.foot{margin-top:8px;font-size:8.5pt;color:#555}`;
   return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>メモ ${esc(title)}</title><style>${css}</style></head><body>
     <div class="co"><span>${esc(co)}</span><span>メモ</span></div><h1>${esc(title)}</h1>
-    <table>${row('日付', memoDay(m))}${row('種別', m.kind)}${NOSLIP(m.kind) ? '' : row('伝票入力', m.slipDone === '済' ? '済' : '未') + row('メーカーへの注文', m.ordered === '済' ? '済' : '未')}${row('対応状況', m.status)}${row('顧客', c.name ? c.name + (c.code ? '（' + c.code + '）' : '') : '')}${row('相手先・担当者', m.who)}${row('関連する案件', pj)}${row('作成・更新', stampHtml(m))}</table>
+    <table>${row('日付', memoDay(m))}${row('種別', m.kind)}${m.assignee ? row('担当者', m.assignee) : ''}${NOSLIP(m.kind) ? '' : row('伝票入力', m.slipDone === '済' ? '済' : '未') + row('メーカーへの注文', m.ordered === '済' ? '済' : '未')}${row('対応状況', m.status)}${row('顧客', c.name ? c.name + (c.code ? '（' + c.code + '）' : '') : '')}${row('相手先・担当者', m.who)}${row('関連する案件', pj)}${row('作成・更新', stampHtml(m))}</table>
     <div class="body">${rest ? esc(rest) : '<span style="color:#999">（本文なし）</span>'}</div>
     <div class="foot">出力日 ${stamp}</div></body></html>`;
 }
@@ -1287,6 +1398,11 @@ function memoKinds(cur){
   if (cur && !k.includes(cur)) k.push(cur);
   return k;
 }
+function memoStaff(cur){
+  const k = (DB.memoStaff || []).slice();
+  if (cur && !k.includes(cur)) k.push(cur);
+  return k;
+}
 const memoDay = m => String(m.memoDate || m.created || '').slice(0, 10);
 async function toggleMemo(id, k){
   const m = DB.memos.find(x => x.id === id); if (!m) return;
@@ -1303,6 +1419,7 @@ function editMemo(id){
       {k:'who',l:'相手先・担当者名（顧客未登録の場合など）'},
       {k:'memoDate',l:'日付（過去の日付にもできます）',t:'date'},
       {k:'kind',l:'種別（追加・変更はメニューの「会社情報」から）',t:'select',oc:'memoKindChg()',o:kinds.map(x => [x, x])},
+      {k:'assignee',l:'担当者（会社情報の「メモの担当者」で追加できます）',t:'select',o:[['', '（決めない）']].concat(memoStaff(vals.assignee).map(x => [x, x]))},
       {k:'slipDone',l:'伝票入力',t:'select',o:[['', '未'], ['済', '済']]},
       {k:'ordered',l:'メーカーへの注文',t:'select',o:[['', '未'], ['済', '済']]},
       {k:'status',l:'対応状況',t:'select',o:['未対応','対応中','完了'].map(x => [x, x])},

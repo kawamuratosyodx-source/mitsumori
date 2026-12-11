@@ -81,7 +81,8 @@ CREATE TABLE IF NOT EXISTS "memos" (
   "memoDate" TEXT,
   "slipDone" TEXT,
   "ordered" TEXT,
-  "photos" TEXT
+  "photos" TEXT,
+  "assignee" TEXT
 );
 
 CREATE TABLE IF NOT EXISTS "vendors" (

@@ -12,7 +12,7 @@ wr('public/version.json', JSON.stringify({ version: ver, date: date }, null, 2) 
 
 // 画面の見出しのバージョンと、app.js の読み込みURL(更新時に古い版がキャッシュされないようにする)
 let h = rd('public/index.html');
-h = h.replace(/<span class="ver">[^<]*<\/span>/, '<span class="ver">v' + ver + '</span>').replace(/<script src="\/app\.js[^"]*" defer>/, '<script src="/app.js?v=' + ver + '" defer>');
+h = h.replace(/(<span class="ver"[^>]*>)[^<]*<\/span>/, '$1v' + ver + '</span>').replace(/<script src="\/app\.js[^"]*" defer>/, '<script src="/app.js?v=' + ver + '" defer>');
 wr('public/index.html', h);
 
 let a = rd('public/app.js').replace(/^const APPVER = '[^']*';/m, "const APPVER = '" + ver + "';");

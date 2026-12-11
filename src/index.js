@@ -1,4 +1,4 @@
-// 業務管理 河村図書教材社  v2.15.2  (2026-12-10)
+// 業務管理 河村図書教材社  v3.0.0  (2026-12-11)
 import { CONFIG, TABLES, NUMERIC } from './config.js';
 import { verifyAccess, login, getSecurity, checkAdmin, checkCommon, hashPw, ADMIN_NAME } from './auth.js';
 import { quoteHtml, requestHtml } from './pdf.js';
@@ -65,6 +65,14 @@ async function getMemoKinds(env) {
     if (r && r.value) { const v = JSON.parse(r.value); if (Array.isArray(v) && v.length) return v.map(String); }
   } catch (e) { /* 初期値 */ }
   return DEFAULT_KINDS.slice();
+}
+
+async function getMemoStaff(env) {
+  try {
+    const r = await env.DB.prepare("SELECT value FROM settings WHERE key = 'memostaff'").first();
+    if (r && r.value) { const v = JSON.parse(r.value); if (Array.isArray(v)) return v.map(String); }
+  } catch (e) { /* なし */ }
+  return [];
 }
 
 // ===== D1の読み書き =====
@@ -144,6 +152,7 @@ const API = {
     o.me = { name: ctx.email, admin: !!ctx.admin };
     o.company = await getCompany(env);
     o.memoKinds = await getMemoKinds(env);
+    o.memoStaff = await getMemoStaff(env);
     o.dv = dv;
     o.part = !!h;
     for (const k of Object.keys(TABLES)) if (need(k)) o[k] = await readAll(env, k);
@@ -264,6 +273,15 @@ const API = {
     await env.DB.prepare('INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').bind('memokinds', JSON.stringify(out)).run();
     return out;
   },
+  // メモの担当者の一覧(だれでも変更できる)
+  async saveMemoStaff(env, ctx, list) {
+    const out = [];
+    for (const x of Array.isArray(list) ? list : []) { const t = String(x == null ? '' : x).trim().slice(0, 20); if (t && !out.includes(t)) out.push(t); }
+    if (out.length > 30) throw fail('担当者は30人までです');
+    await env.DB.prepare('CREATE TABLE IF NOT EXISTS "settings" ("key" TEXT PRIMARY KEY, "value" TEXT)').run();
+    await env.DB.prepare('INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').bind('memostaff', JSON.stringify(out)).run();
+    return out;
+  },
   async saveCompany(env, ctx, obj) {
     if (!ctx.admin) throw fail('会社情報を変更できるのは管理者だけです');
     const out = {};
@@ -285,7 +303,7 @@ const API = {
       const cur = (await readAll(env, 'requests', '"id" = ?', obj.id))[0];
       obj.photos = cur ? cur.photos : '';
     }
-    if (key === 'memos') { if (!obj.author) obj.author = ctx.email; obj.updated = nowStr(); if (!/^\d{4}-\d{2}-\d{2}$/.test(String(obj.memoDate || ''))) obj.memoDate = String(obj.created).slice(0, 10); const noSlip = obj.kind === '集金'; obj.slipDone = !noSlip && obj.slipDone === '済' ? '済' : ''; obj.ordered = !noSlip && obj.ordered === '済' ? '済' : ''; const cur = (await readAll(env, 'memos', '"id" = ?', obj.id))[0]; obj.photos = cur ? cur.photos : ''; }
+    if (key === 'memos') { if (!obj.author) obj.author = ctx.email; obj.updated = nowStr(); if (!/^\d{4}-\d{2}-\d{2}$/.test(String(obj.memoDate || ''))) obj.memoDate = String(obj.created).slice(0, 10); const noSlip = obj.kind === '集金'; obj.slipDone = !noSlip && obj.slipDone === '済' ? '済' : ''; obj.ordered = !noSlip && obj.ordered === '済' ? '済' : ''; const cur = (await readAll(env, 'memos', '"id" = ?', obj.id))[0]; obj.photos = cur ? cur.photos : ''; obj.assignee = String(obj.assignee || '').trim().slice(0, 20); }
     await env.DB.batch([upsertStmt(env, key, obj), bumpStmt(env, key)]);
     return obj;
   },
@@ -687,6 +705,192 @@ const API = {
     return { months: months, need: [], skipped: skipped };
   },
 
+  // 取引先ごとの担当者を、アプリ側で上書きする(CSVは書き換えない。空にすると元に戻る)
+  async saveSalesOwner(env, ctx, cust, owner) {
+    const c = String(cust || '').trim().slice(0, 200), o = String(owner || '').trim().slice(0, 50);
+    if (!c) throw fail('取引先がありません');
+    let ov = {};
+    try { const r = await env.DB.prepare("SELECT value FROM settings WHERE key = 'salesowner'").first(); if (r) ov = JSON.parse(r.value) || {}; } catch (e) {}
+    if (o) ov[c] = o; else delete ov[c];
+    await env.DB.prepare('INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').bind('salesowner', JSON.stringify(ov)).run();
+    return true;
+  },
+  async saveSalesOwnerBulk(env, ctx, custs, owner) {
+    const o = String(owner || '').trim().slice(0, 50);
+    const list = (Array.isArray(custs) ? custs : []).map(x => String(x || '').trim().slice(0, 200)).filter(Boolean).slice(0, 5000);
+    if (!list.length) throw fail('取引先がありません');
+    let ov = {};
+    try { const r = await env.DB.prepare("SELECT value FROM settings WHERE key = 'salesowner'").first(); if (r) ov = JSON.parse(r.value) || {}; } catch (e) {}
+    for (const c of list) { if (o) ov[c] = o; else delete ov[c]; }
+    await env.DB.prepare('INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').bind('salesowner', JSON.stringify(ov)).run();
+    return list.length;
+  },
+  // 担当者別 → 取引先別の売上集計。列は見出しの名前で選ぶ(自動で見つけ、利用者が変えることもできる)
+  async salesBy(env, ctx, batchId, opt) {
+    await guardHeavy(env, '担当者別の売上集計');
+    opt = opt || {};
+    let ids = [String(batchId)], skipped = 0, head, L = null;
+    if (batchId === '*') {
+      const all = (await env.DB.prepare('SELECT id,name,headers FROM sales_batches ORDER BY created DESC, id DESC').all()).results || [];
+      if (!all.length) return { heads: [], need: ['売上データ'], people: [], total: 0, slips: 0, skipped: 0, sel: {} };
+      L = salesLayout(all); head = L.ref; ids = L.ids; skipped = L.skipped;
+    } else {
+      const b = await env.DB.prepare('SELECT headers FROM sales_batches WHERE id = ?').bind(String(batchId)).first();
+      if (!b) throw fail('データが見つかりません');
+      head = salesMeta(b.headers).h;
+    }
+    const nh = head.map(normH), idx = nm => nm ? nh.indexOf(normH(nm)) : -1;
+    const find = (...res) => { for (const re of res) { const i = head.findIndex(h => re.test(h)); if (i >= 0) return i; } return -1; };
+    const mode = ['staff', 'item', 'cust'].includes(opt.mode) ? opt.mode : 'staff';
+    const fStaff = () => find(/^担当者名?$/, /担当/);
+    const fCust = () => find(/^(得意先名称?|取引先名称?|顧客名|請求先名称?)$/, /(得意先|取引先|顧客).*名/, /得意先|取引先|顧客/);
+    const fItem = () => find(/^(商品名称?|品名|品目名?)$/, /商品.*名|品名|品目/, /商品/);
+    let pI = idx(opt.p), cI = idx(opt.c);
+    if (pI < 0) pI = mode === 'staff' ? fStaff() : mode === 'item' ? fItem() : fCust();
+    if (cI < 0) cI = mode === 'cust' ? fItem() : fCust();
+    const dateI = head.indexOf('売上日'), slipI = head.indexOf('売上番号');
+    const cats = [];
+    head.forEach((h, i) => { if (/^(.+?)対象：本体価格合計$/.test(h) || /^(非課税|対象外)：本体価格合計$/.test(h)) cats.push(i); });
+    let aI = -1, taxMode = false;
+    if (opt.a === 'tax' || (!opt.a && mode === 'staff' && cats.length && slipI >= 0)) taxMode = cats.length > 0 && slipI >= 0;
+    if (!taxMode) { aI = idx(opt.a); if (aI < 0) aI = find(/^(明細金額|売上金額|金額|販売額)$/, /金額|販売額/); }
+    const sel = { p: pI >= 0 ? head[pI] : '', c: cI >= 0 ? head[cI] : '', a: taxMode ? 'tax' : (aI >= 0 ? head[aI] : '') };
+    const need = [];
+    if (pI < 0) need.push(mode === 'staff' ? '担当者の列' : mode === 'item' ? '商品の列' : '取引先の列');
+    if (cI < 0) need.push(mode === 'cust' ? '商品の列' : '取引先の列');
+    if (!taxMode && aI < 0) need.push('金額の列');
+    const base = { mode: mode, heads: head, sel: sel, need: need, people: [], total: 0, slips: 0, skipped: skipped, taxMode: taxMode };
+    if (need.length) return base;
+    const J = i => salesColSql(L, i, '');
+    const num = i => `COALESCE(CAST(REPLACE(${J(i)},',','') AS REAL),0)`;
+    const amt = taxMode ? cats.map(num).join('+') : num(aI);
+    const ymd = v => { const m = /^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})$/.exec(String(v || '').trim()); return m ? m[1] + '/' + m[2].padStart(2, '0') + '/' + m[3].padStart(2, '0') : ''; };
+    const inList = ids.map(() => '?').join(',');
+    const runQ = async (f, t) => {
+      const binds = ids.slice();
+      let where = taxMode ? `id IN (SELECT MIN(id) FROM sales_rows WHERE batch IN (${inList}) GROUP BY ${J(slipI)})` : `batch IN (${inList})`;
+      if (dateI >= 0) {
+        if (f) { where += ` AND ${J(dateI)} >= ?`; binds.push(f); }
+        if (t) { where += ` AND ${J(dateI)} <= ?`; binds.push(t); }
+      }
+      const sql = `SELECT ${J(pI)} AS p, ${J(cI)} AS c, SUM(${amt}) AS s, COUNT(*) AS n FROM sales_rows WHERE ${where} GROUP BY p, c`;
+      const key = 'tx:by' + hashKey(sql + '|' + binds.join(','));
+      let rows = null;
+      const sv = await env.DB.prepare('SELECT value FROM settings WHERE key = ?').bind(key).first();
+      if (sv) { try { rows = JSON.parse(sv.value); } catch (e) {} }
+      if (!rows) {
+        rows = ((await env.DB.prepare(sql).bind(...binds).all()).results) || [];
+        try { await env.DB.prepare('INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').bind(key, JSON.stringify(rows)).run(); } catch (e) {}
+      }
+      return rows;
+    };
+    const f = ymd(opt.from), t = ymd(opt.to);
+    const rows = await runQ(f, t);
+    const R = x => Math.round(Number(x) || 0);
+    let ov = {};
+    try { const o = await env.DB.prepare("SELECT value FROM settings WHERE key = 'salesowner'").first(); if (o) ov = JSON.parse(o.value) || {}; } catch (e) {}
+    const agg = rs => {
+      const map = {};
+      for (const x of rs) {
+        const cn = String(x.c == null ? '' : x.c).trim() || (mode === 'cust' ? '（商品なし）' : '（取引先なし）');
+        const orig = String(x.p == null ? '' : x.p).trim() || (mode === 'staff' ? '（担当者なし）' : mode === 'item' ? '（商品なし）' : '（取引先なし）');
+        const fixed = mode === 'staff' && Object.prototype.hasOwnProperty.call(ov, cn) && ov[cn];
+        const pn = fixed ? String(ov[cn]) : orig;
+        const P = map[pn] = map[pn] || { name: pn, total: 0, n: 0, items: [] };
+        P.items.push({ name: cn, total: R(x.s), n: x.n, fixed: !!fixed, orig: fixed ? orig : '' }); P.total += R(x.s); P.n += x.n;
+      }
+      return map;
+    };
+    const map = agg(rows);
+    // 前年の同じ期間との比較(期間の指定が必要)
+    if (opt.yoy) {
+      if (!f || !t) { base.yoyNeed = true; }
+      else {
+        const prevYmd = v => { const m = /^(\d{4})\/(\d{2})\/(\d{2})$/.exec(v); const y = Number(m[1]) - 1, mo = Number(m[2]); let d = Number(m[3]); const last = new Date(Date.UTC(y, mo, 0)).getUTCDate(); if (d > last) d = last; return y + '/' + String(mo).padStart(2, '0') + '/' + String(d).padStart(2, '0'); };
+        const pf = prevYmd(f), pt = prevYmd(t);
+        const pmap = agg(await runQ(pf, pt));
+        base.yoy = { from: pf, to: pt, total: 0 };
+        for (const k of Object.keys(pmap)) base.yoy.total += pmap[k].total;
+        const pit = {};
+        for (const k of Object.keys(pmap)) for (const it of pmap[k].items) pit[k + '\u0001' + it.name] = it.total;
+        for (const k of Object.keys(pmap)) {   // 今年は売上がなく、前年だけあった区分・内訳も出す
+          const P = map[k] = map[k] || { name: k, total: 0, n: 0, items: [] };
+          for (const it of pmap[k].items) if (!P.items.some(x => x.name === it.name)) P.items.push({ name: it.name, total: 0, n: 0, fixed: it.fixed, orig: it.orig });
+        }
+        for (const k of Object.keys(map)) {
+          map[k].prev = pmap[k] ? pmap[k].total : 0;
+          for (const it of map[k].items) it.prev = pit[k + '\u0001' + it.name] || 0;
+        }
+      }
+    }
+    const people = Object.values(map).sort((a, b) => b.total - a.total);
+    people.forEach(P => P.items.sort((a, b) => b.total - a.total));
+    base.owners = Array.from(new Set(people.map(P => P.name).concat(Object.values(ov).map(String)))).filter(n => n && !/^（/.test(n)).sort();
+    base.people = people; base.total = people.reduce((a, P) => a + P.total, 0); base.slips = people.reduce((a, P) => a + P.n, 0);
+    return base;
+  },
+
+  // 入金が遅れていそうな取引先の一覧(売上データ と スマイルの入金実績を、取引先ごとに突き合わせる)
+  async salesLate(env, ctx, opt) {
+    await guardHeavy(env, '入金が遅れている取引先の集計');
+    await ensureDep(env);
+    opt = opt || {};
+    const days = Math.max(0, Math.min(365, Math.round(Number(opt.days))) || 0) || 30;
+    const all = (await env.DB.prepare('SELECT id,name,headers FROM sales_batches ORDER BY created DESC, id DESC').all()).results || [];
+    if (!all.length) return { need: ['売上データ'], rows: [] };
+    const mm = await env.DB.prepare('SELECT MIN(ymd) AS a, MAX(ymd) AS b, COUNT(*) AS n FROM dep_rows').first();
+    if (!mm || !mm.n) return { need: ['スマイルの入金実績（入金照合で取り込みます）'], rows: [] };
+    const L = salesLayout(all), head = L.ref;
+    const find = (...res) => { for (const re of res) { const i = head.findIndex(h => re.test(h)); if (i >= 0) return i; } return -1; };
+    const slipI = head.indexOf('売上番号'), dateI = head.indexOf('売上日');
+    const cI = find(/^(得意先名称?|取引先名称?|顧客名|請求先名称?)$/, /(得意先|取引先|顧客).*名/);
+    const kI = find(/^得意先コード$/, /^(得意先|取引先|顧客)コード$/);
+    const bI = [], tI = [];
+    head.forEach((h, i) => { const m = /^(.+?)対象：本体価格合計$/.exec(h); if (m) { bI.push(i); const t = head.indexOf(m[1] + '対象：消費税'); if (t >= 0) tI.push(t); } else if (/^(非課税|対象外)：本体価格合計$/.test(h)) bI.push(i); });
+    const need = [];
+    if (slipI < 0) need.push('売上番号'); if (dateI < 0) need.push('売上日'); if (cI < 0) need.push('得意先名'); if (!bI.length) need.push('○○対象：本体価格合計（税率ごとの列）');
+    if (need.length) return { need: need, rows: [], heads: head };
+    const J = i => salesColSql(L, i, '');
+    const num = i => `COALESCE(CAST(REPLACE(${J(i)},',','') AS REAL),0)`;
+    const amt = bI.concat(tI).map(num).join('+');
+    const dash = v => String(v || '').replace(/-/g, '/');
+    const today = new Date(Date.now() + 9 * 3600e3), cutD = new Date(today.getTime() - days * 86400e3);
+    const iso = d => d.toISOString().slice(0, 10);
+    const dFrom = dash(mm.a), dTo = dash(mm.b), dCut = dash(iso(cutD));
+    const upto = dCut < dTo ? dCut : dTo;     // 入金データのある期間の中で、支払期限(○日)を過ぎた売上だけを見る
+    const inList = L.ids.map(() => '?').join(',');
+    const sql = `SELECT ${J(cI)} AS c, ${kI >= 0 ? J(kI) : "''"} AS k, SUM(${amt}) AS s, MAX(${J(dateI)}) AS d, COUNT(*) AS n FROM sales_rows WHERE id IN (SELECT MIN(id) FROM sales_rows WHERE batch IN (${inList}) GROUP BY ${J(slipI)}) AND ${J(dateI)} >= ? AND ${J(dateI)} <= ? GROUP BY c, k`;
+    const binds = L.ids.concat([dFrom, upto]);
+    const key = 'tx:late' + hashKey(sql + '|' + binds.join(','));
+    let srows = null;
+    const sv = await env.DB.prepare('SELECT value FROM settings WHERE key = ?').bind(key).first();
+    if (sv) { try { srows = JSON.parse(sv.value); } catch (e) {} }
+    if (!srows) {
+      srows = ((await env.DB.prepare(sql).bind(...binds).all()).results) || [];
+      try { await env.DB.prepare('INSERT INTO settings (key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').bind(key, JSON.stringify(srows)).run(); } catch (e) {}
+    }
+    const drows = ((await env.DB.prepare('SELECT name, code, SUM(amount) AS a, MAX(ymd) AS d FROM dep_rows GROUP BY name, code').all()).results) || [];
+    const nn = v => String(v == null ? '' : v).normalize('NFKC').replace(/[\s　]/g, '').toLowerCase();
+    const useCode = kI >= 0 && drows.filter(x => String(x.code || '').trim()).length >= drows.length * 0.5 && srows.filter(x => String(x.k || '').trim()).length >= srows.length * 0.5;
+    const kf = (name, code) => useCode && String(code || '').trim() ? 'c:' + nn(code) : 'n:' + nn(name);
+    const dep = {};
+    for (const x of drows) { const k = kf(x.name, x.code); const o = dep[k] = dep[k] || { a: 0, d: '' }; o.a += Number(x.a) || 0; if (String(x.d) > o.d) o.d = String(x.d); }
+    const R = x => Math.round(Number(x) || 0);
+    const cust = {};
+    for (const x of srows) {
+      const name = String(x.c == null ? '' : x.c).trim(); if (!name) continue;
+      const k = kf(name, x.k); const o = cust[k] = cust[k] || { name: name, sales: 0, n: 0, lastSale: '' };
+      o.sales += R(x.s); o.n += x.n; if (String(x.d) > o.lastSale) o.lastSale = String(x.d);
+    }
+    const out = [];
+    for (const k of Object.keys(cust)) {
+      const o = cust[k], d = dep[k] || { a: 0, d: '' }, gap = o.sales - R(d.a);
+      if (gap > 0) out.push({ name: o.name, sales: o.sales, paid: R(d.a), gap: gap, n: o.n, lastSale: o.lastSale, lastPaid: dash(d.d) });
+    }
+    out.sort((a, b) => b.gap - a.gap);
+    return { need: [], rows: out.slice(0, 300), count: out.length, total: out.reduce((a, x) => a + x.gap, 0), from: dFrom, to: dTo, upto: upto, days: days, byCode: useCode, customers: Object.keys(cust).length, skipped: L.skipped };
+  },
+
   // ===== 入金照合(スマイルワークスの入金実績CSV と 実際の入金の突き合わせ) =====
   async depMonths(env) {
     await ensureDep(env);
@@ -775,7 +979,7 @@ const API = {
     const out = {};
     for (const t of Object.keys(BK)) {
       if (t === 'sales_rows') { const c = await env.DB.prepare('SELECT COALESCE(SUM(CAST("count" AS INTEGER)),0) AS n FROM sales_batches').first(); out[t] = Number(c && c.n) || 0; continue; }
-      const c = await env.DB.prepare('SELECT COUNT(*) AS n FROM "' + t + '"' + (t === 'settings' ? " WHERE key IN ('company','depaccts','memokinds')" : '')).first();
+      const c = await env.DB.prepare('SELECT COUNT(*) AS n FROM "' + t + '"' + (t === 'settings' ? " WHERE key IN ('company','depaccts','memokinds','salesowner','memostaff')" : '')).first();
       out[t] = c.n;
     }
     const last = await env.DB.prepare("SELECT value FROM settings WHERE key = 'lastbackup'").first();
@@ -788,7 +992,7 @@ const API = {
     if (!BK[table]) throw fail('対象外の表です');
     await ensureDep(env);
     const cols = BK[table], off = Math.max(0, Number(offset) || 0), LIM = table === 'sales_rows' ? 800 : 2000;
-    const where = table === 'settings' ? " WHERE key IN ('company','depaccts','memokinds')" : '';
+    const where = table === 'settings' ? " WHERE key IN ('company','depaccts','memokinds','salesowner','memostaff')" : '';
     const r = await env.DB.prepare('SELECT ' + cols.map(c => '"' + c + '"').join(',') + ' FROM "' + table + '"' + where + ' ORDER BY rowid LIMIT ' + (LIM + 1) + ' OFFSET ' + off).all();
     const rows = (r.results || []).map(o => cols.map(c => o[c]));
     return { cols: cols, rows: rows.slice(0, LIM), more: rows.length > LIM, next: off + LIM };
@@ -804,7 +1008,7 @@ const API = {
     if (!BK[table]) throw fail('対象外の表です');
     await ensureDep(env);
     await env.DB.prepare("DELETE FROM settings WHERE key = 'depmeta'").run();
-    if (table === 'settings') await env.DB.prepare("DELETE FROM settings WHERE key IN ('company','depaccts','memokinds')").run();
+    if (table === 'settings') await env.DB.prepare("DELETE FROM settings WHERE key IN ('company','depaccts','memokinds','salesowner','memostaff')").run();
     else await env.DB.prepare('DELETE FROM "' + table + '"').run();
     return true;
   },
@@ -817,7 +1021,7 @@ const API = {
     const st = [];
     for (const r of rows) {
       if (!Array.isArray(r) || r.length !== cols.length) throw fail('バックアップのデータが壊れています（' + table + '）');
-      if (table === 'settings' && !['company', 'depaccts', 'memokinds'].includes(r[0])) continue;
+      if (table === 'settings' && !['company', 'depaccts', 'memokinds', 'salesowner', 'memostaff'].includes(r[0])) continue;
       st.push(env.DB.prepare(sql).bind(...r.map(v => (v === undefined ? null : typeof v === 'object' && v !== null ? JSON.stringify(v) : v))));
     }
     for (let i = 0; i < st.length; i += 50) await env.DB.batch(st.slice(i, i + 50));
@@ -994,9 +1198,9 @@ const BUMPMAP = {
   importCustomers: () => ['customers'],
 };
 // 表が変わらない操作(読み取りだけ、または別の置き場所を使うもの)
-const NOBUMP = new Set(['getAll', 'getStorage', 'listFiles', 'driveStatus', 'driveTest', 'getLogs', 'getCompany', 'saveCompany', 'saveMemoKinds',
+const NOBUMP = new Set(['getAll', 'getStorage', 'listFiles', 'driveStatus', 'driveTest', 'getLogs', 'getCompany', 'saveCompany', 'saveMemoKinds', 'saveMemoStaff',
   'changePassword', 'getQuoteBundle', 'makePdf', 'makeRequestPdf', 'makeCsv',
-  'salesBatches', 'salesBegin', 'salesAdd', 'salesFinish', 'salesDelete', 'salesSearch', 'salesTax',
+  'salesBatches', 'salesBegin', 'salesAdd', 'salesFinish', 'salesDelete', 'salesSearch', 'salesTax', 'salesBy', 'saveSalesOwner', 'saveSalesOwnerBulk', 'salesLate',
   'depMonths', 'depMonth', 'depDay', 'depSet', 'depNote', 'depImportBegin', 'depImportAdd', 'depImportCells', 'depAccounts',
   'backupInfo', 'backupRead', 'backupDone']);
 async function bumpFor(env, fn, args) {
@@ -1120,6 +1324,10 @@ async function describeOp(env, fn, args, before) {
     case 'salesDelete': return ['削除', '売上データ ' + (before || '')];
     case 'salesSearch': { const o = args[3] || {}; return args[2] ? null : ['検索', '売上データ「' + String(args[1] || '') + '」' + (o.from || o.to ? ' ' + (o.from || '') + '〜' + (o.to || '') : '')]; }
     case 'salesTax': return ['閲覧', '売上データの税率別集計'];
+    case 'saveSalesOwner': return ['変更', '売上の担当者の上書き「' + String(args[0] || '') + '」→「' + String(args[1] || '') + '」'];
+    case 'saveSalesOwnerBulk': return ['変更', '売上の担当者を一括で上書き（' + (Array.isArray(args[0]) ? args[0].length : 0) + '件）→「' + String(args[1] || '') + '」'];
+    case 'salesLate': return ['閲覧', '入金が遅れている取引先の一覧'];
+    case 'salesBy': return ['閲覧', '売上データの担当者別集計'];
     case 'depImportBegin': return ['取込', '入金実績 ' + String(args[0] || '') + '〜' + String(args[1] || '')];
     case 'depSet': return ['入力', '入金照合 ' + String(args[0] || '') + ' ' + String(args[1] || '') + ' ' + String(args[2] || '')];
     case 'depNote': return ['更新', '入金照合のメモ ' + String(args[0] || '') + (args[2] ? '（確認済み）' : '')];
